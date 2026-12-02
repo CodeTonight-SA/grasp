@@ -47,13 +47,13 @@ assert.
    round up a predicate that is genuinely unsettled.
 2. For the `grip-public-decision-chain` component below specifically, the
    record-layer visibility question is **open with the drafts' authors**.
-   52 of the first 501 publicly posted rows carry a kept hash
-   (`leaf_sha256`) in place of their original line, redacted for privacy
-   after this bundle's anchor was stamped. Whether a Verifier may still
-   treat that component's `artifact_visibility` at the level needed for a
-   tier computation — given that a minority of its rows are hash-only
-   rather than full content — is exactly the open question V>> raised with
-   the authors on 2026-10-20. Until the authors or a Verifier settle it,
+   52 of the first 501 publicly posted rows were redacted for privacy after
+   this bundle's anchor was stamped. Each keeps `leaf_sha256`, the hash of its
+   original line, so the root still re-derives, but those 52 originals can be
+   checked only by hash, not read. Whether a Verifier may still treat that
+   component's `artifact_visibility` as `public_binary` for a tier
+   computation is exactly the open question V>> raised with the authors on
+   2026-12-02. Until the authors or a Verifier settle it,
    this document states the five raw dimension values per component (see
    [`tmif/grasp-tmif-claimant.json`](tmif/grasp-tmif-claimant.json)) and
    leaves any tiering to the Verifier.
@@ -66,15 +66,6 @@ assert.
 | [`tmif/grasp-tmif-claimant.jws`](tmif/grasp-tmif-claimant.jws) | The same bytes, signed — RFC 7515 compact JWS, alg `EdDSA` (Ed25519, RFC 8037) |
 | [`tmif/claimant-public-key.jwk.json`](tmif/claimant-public-key.jwk.json) | The verifying key (JWK), `kid: grasp-tmif-claimant-2026` |
 | [`tmif/anchor/`](tmif/anchor/README.md) | The replay bundle behind the anchor claim: manifest, upgraded OpenTimestamps proof (Bitcoin blocks 956991 and 956992), the 501 leaf hashes, and a standard-library `verify.py` |
-
-**This re-issue is an unsigned draft, not a published update.** The `.json`
-above has been rewritten to the new schema; the `.jws` beside it still
-signs the *previous*, `draft-laurie-tmif-02`-shaped payload, because
-re-signing is a human step that follows review, not something this change
-does for itself. Run the verification snippet below against the current
-files today and it will correctly report a payload mismatch — that is the
-`.jws` not yet matching the new `.json`, not a forged signature. Treat this
-page, until V>> re-signs, as describing a pending re-issue.
 
 ## Verify the signature and the payload (no trust in us needed for that step)
 
