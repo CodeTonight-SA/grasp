@@ -45,12 +45,18 @@ never as success.
 
 ## What is deliberately not here
 
-- **The records themselves.** The 501 leaves are the exact lines of an internal
-  ledger whose subjects name people, groups and clients. Publishing their hashes
-  proves the commitment (any holder of a record can check inclusion against these
-  hashes and the root); publishing the lines would leak operational text. The
-  manifest's `leaf_definition` still describes how each leaf hash was formed from
-  its line, so a party holding a record can reproduce its hash exactly.
+- **The records themselves — corrected.** This bundle does not publish the 501
+  lines, but they are not secret: they are public in the companion repository
+  [CodeTonight-SA/grip-decision-chain](https://github.com/CodeTonight-SA/grip-decision-chain),
+  as `idr-public.jsonl`. 449 of these 501 rows match the lines this bundle anchors
+  byte for byte; the other 52 were redacted for privacy after this anchor was
+  stamped, and each of those 52 carries `leaf_sha256` — the RFC 6962 leaf hash of
+  its original, pre-redaction line. That repository's `verify-anchors.js` uses
+  `leaf_sha256` in place of the leaf wherever it is present, so under that rule the
+  root over the public rows still re-derives to the same commitment this bundle
+  anchors, from public data alone. The manifest's `leaf_definition` still
+  describes how each leaf hash was formed from its line, so a party holding a
+  record can reproduce its hash exactly.
 - **A second stamp.** The same digest was also submitted to the OpenTimestamps
   calendars a few minutes earlier; that proof completed in blocks 956948, 956963
   and 956970. Both stamps are valid for the same digest. The Claimant names this
