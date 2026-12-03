@@ -98,27 +98,24 @@ Endorsement and its verifying key is not enough on its own: *"co-hosting a
 verifying public key alongside a signed TMIF Endorsement in the same source
 repository or origin is insufficient to establish an independent Root of
 Trust, because an attacker who compromises the repository can replace both
-the Endorsement and the verifying key simultaneously."* GRASP has not yet
-closed this gap. §6.1.1 names four ways to bind a key out-of-band —
-`/.well-known/jwks.json` under WebPKI/Certificate Transparency or a
-DNSSEC-signed DANE record, registration with a SCITT Transparency Service,
-a `did:web` or key-event-log identifier anchored to an external witness,
-or an Independent Evaluator countersignature — and none of the four is
-published yet. `https://codetonight.co.za/.well-known/jwks.json` and
-`https://grasp.codetonight.co.za/.well-known/jwks.json` both returned
-HTTP 404 when checked on 2026-12-02. An out-of-band binding is pending;
-until one exists, the paragraph below is the honest state of the key's
-binding.
+the Endorsement and the verifying key simultaneously."* GRASP now uses the
+first of the four ways §6.1.1 names to bind a key out-of-band: the same key
+is published at
+[`https://codetonight.co.za/.well-known/jwks.json`](https://codetonight.co.za/.well-known/jwks.json),
+on CodeTonight's own domain, served over HTTPS under the WebPKI, whose
+publicly trusted certificates are logged in Certificate Transparency. That
+file lives in a different repository and is served from a different origin,
+so a change to this repository alone cannot also change it.
 
-What this step does **not** establish is whose key that is: the JWK is published beside the
-JWS in this repository, and nothing outside the repository binds it to
-CodeTonight yet. An Evaluator who needs the key's
-identity, not just its consistency, should treat control of this repository
-as the only root of trust for `kid: grasp-tmif-claimant-2026` until an
-out-of-band binding is published. To make such a binding checkable when it
-appears, the key's RFC 7638 JWK thumbprint is `JCFPsokLQlGwrvkymyA4X8ZGzRTngLqqBV9y-opAD0w`;
-any statement from CodeTonight on another channel that names that thumbprint
-binds the key to the organisation, and this repository alone does not.
+To check the binding, confirm that the JWK in that file and the JWK beside
+the JWS here carry the same `kid`, `grasp-tmif-claimant-2026`, and the same
+RFC 7638 JWK thumbprint, `JCFPsokLQlGwrvkymyA4X8ZGzRTngLqqBV9y-opAD0w`. The
+binding is only as strong as control of the codetonight.co.za domain and of
+the CodeTonight-SA GitHub organisation, which holds both repositories: it
+protects against a compromise of this repository, not of the organisation.
+The other three mechanisms §6.1.1 names, a DNSSEC-signed DANE record,
+registration with a SCITT Transparency Service and an Independent Evaluator
+countersignature, are not in place.
 
 The claims inside point at artifacts you can check the same way — the public
 verifier at [grasp.codetonight.co.za/try](https://grasp.codetonight.co.za/try),
