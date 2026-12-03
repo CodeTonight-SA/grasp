@@ -1,0 +1,636 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 CodeTonight (Pty) Ltd
+"""grasp-tmif-evaluate — appraise a standalone TMIF endorsement as a Verifier would.
+
+Implements the Verifier-side checks of draft-laurie-rats-tmif-00 (sections 3,
+4.1.2-4.2.1, 6) over a *standalone* ``tmif-endorsement`` (Figure 3) and its
+compact JWS (RFC 7515, EdDSA/Ed25519). No GRIP runtime, no network unless you
+point it at an https:// URL, Python stdlib plus ``cryptography`` only.
+
+Checks (all deterministic; any FAIL sets the verdict to "fail" and exit 1):
+  1. SIGNATURE     the JWS verifies (EdDSA) and its decoded payload equals the
+                   endorsement JSON file bytes.
+  2. KEY BINDING   the JWS header's kid matches the selected key's kid.
+  3. REQUIRED      every Figure-3-required field is present, top level and per
+                   component.
+  4. FRESHNESS     issued_at and valid_until are both present, valid_until is
+                   strictly later than issued_at, and `now` falls inside
+                   [issued_at - 300s, valid_until] (4.2.1, 6.3).
+  5. NONCE         a present nonce carries at least 64 bits.
+  6. ROLLBACK      with --previous, sequence_number is strictly greater than
+                   the previous endorsement's, and supersedes names the SHA-256
+                   of the previous JWS file's bytes (6.3 anti-rollback).
+  7. VECTOR RANGE  every component's five transparency-vector dimensions are
+                   integers in range (Figure 2).
+  8. EMBARGO       max_embargo_seconds is present when disclosure_timing == 2.
+  9. TIER          each component's Table 1 (3.2) tier is derived from its own
+                   vector; a stated derived_tier that disagrees is reported —
+                   the Verifier's own derivation is never overridden by it.
+ 10. REPLAY        with --chain, every runtime_record_root reference is
+                   recomputed under the published leaf rule and marked
+                   matched / unmatched against the chain.
+
+Usage:
+  grasp-tmif-evaluate ENDORSEMENT JWS (--jwk FILE | --jwks URL-or-FILE)
+      [--previous JWS] [--chain PATH-or-URL --prefixes N,N] [--now RFC3339]
+
+ENDORSEMENT and JWS are each a local path or an https:// URL. Prints one JSON
+appraisal to stdout. Exit 0 on pass, 1 on fail, 2 on a usage or input error.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import re
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+# Figure 2 (draft-laurie-rats-tmif-00 S3.1): dimension -> highest valid code.
+VECTOR_MAX = {
+    "log_assurance": 2,
+    "artifact_visibility": 4,
+    "disclosure_timing": 3,
+    "refval_reproducibility": 3,
+    "verification_rigor": 4,
+}
+TIER_NAMES = ["L0", "L1a", "L1b", "L2", "L3", "L4", "L5"]
+REQUIRED_TOP = (
+    "tmif_version", "system_identifier", "system_version",
+    "issued_at", "valid_until", "components",
+)
+REQUIRED_COMPONENT = (
+    "component_identifier", "component_version", "component_role", "transparency_vector",
+)
+MAX_CLOCK_SKEW_SECONDS = 300
+FETCH_TIMEOUT_SECONDS = 15.0
+
+
+class InputError(Exception):
+    """A problem with the supplied arguments or their contents — never a TMIF
+    appraisal finding. Reported on stderr; the process exits 2."""
+
+
+# ---------------------------------------------------------------------------
+# Loading: path-or-URL, base64url, compact JWS
+# ---------------------------------------------------------------------------
+
+def _is_url(source: str) -> bool:
+    return source.startswith("https://") or source.startswith("http://")
+
+
+def _load_bytes(source: str, *, timeout: float = FETCH_TIMEOUT_SECONDS) -> bytes:
+    """Read ``source`` as raw bytes — a local path, or an ``https://`` URL."""
+    if _is_url(source):
+        if not source.startswith("https://"):
+            raise InputError(f"refusing a non-https URL: {source}")
+        request = urllib.request.Request(source, headers={"User-Agent": "grasp-tmif-evaluate/1.0"})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 (explicit https-only above)
+                return response.read()
+        except (urllib.error.URLError, OSError) as exc:
+            raise InputError(f"could not fetch {source}: {exc}") from exc
+    path = Path(source)
+    if not path.is_file():
+        raise InputError(f"file not found: {path}")
+    try:
+        return path.read_bytes()
+    except OSError as exc:
+        raise InputError(f"could not read {path}: {exc}") from exc
+
+
+def _b64url_decode(segment: str) -> bytes:
+    padded = segment + "=" * (-len(segment) % 4)
+    return base64.urlsafe_b64decode(padded)
+
+
+def _split_jws(text: str) -> tuple[str, str, str]:
+    parts = text.strip().split(".")
+    if len(parts) != 3:
+        raise InputError(
+            f"not a compact JWS (expected header.payload.signature, got {len(parts)} part(s))"
+        )
+    return parts[0], parts[1], parts[2]
+
+
+def _parse_rfc3339(text: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise InputError(f"not a valid RFC3339 timestamp: {text!r} ({exc})") from exc
+    if parsed.tzinfo is None:
+        raise InputError(f"timestamp has no timezone offset: {text!r}")
+    return parsed.astimezone(timezone.utc)
+
+
+def _nonce_bits(nonce: object) -> int:
+    """Best-effort bit length for a CDDL ``bstr / tstr`` nonce (4.2.1: >= 64 bits).
+
+    Hex strings are read as hex (2 chars/byte); otherwise a base64url decode is
+    tried (the JSON encoding of a CDDL ``bstr``); failing that, the value's
+    UTF-8 byte length is the floor."""
+    text = str(nonce)
+    if re.fullmatch(r"[0-9a-fA-F]+", text) and len(text) % 2 == 0:
+        return (len(text) // 2) * 8
+    try:
+        return len(_b64url_decode(text)) * 8
+    except Exception:
+        return len(text.encode("utf-8")) * 8
+
+
+# ---------------------------------------------------------------------------
+# Key selection (check 2: header kid matches the selected key)
+# ---------------------------------------------------------------------------
+
+def _select_key(
+    jwk_arg: str | None, jwks_arg: str | None, header_kid: object
+) -> tuple[dict | None, str, str]:
+    """Returns (candidate_jwk_or_None, location, mode). Raises InputError only
+    when the named source cannot be loaded/parsed at all; a well-formed JWKS
+    with no matching kid returns ``(None, location, "jwks")`` — that is an
+    appraisal FAIL (fail-closed on an untrusted key), not a usage error."""
+    if jwk_arg:
+        data = json.loads(_load_bytes(jwk_arg))
+        if not isinstance(data, dict):
+            raise InputError(f"--jwk {jwk_arg} is not a JSON object")
+        return data, jwk_arg, "jwk"
+    assert jwks_arg is not None  # argparse mutually-exclusive + required group
+    data = json.loads(_load_bytes(jwks_arg))
+    keys = data.get("keys") if isinstance(data, dict) else None
+    if keys is None:
+        if isinstance(data, dict) and "kty" in data:
+            return data, jwks_arg, "jwks"  # a bare single JWK given via --jwks
+        raise InputError(f"--jwks {jwks_arg} is not a JWK Set ({{'keys': [...]}}) or a bare JWK")
+    for candidate in keys:
+        if isinstance(candidate, dict) and candidate.get("kid") == header_kid:
+            return candidate, jwks_arg, "jwks"
+    return None, jwks_arg, "jwks"
+
+
+# ---------------------------------------------------------------------------
+# Check 1 + 2: signature
+# ---------------------------------------------------------------------------
+
+def verify_signature(
+    raw_json: bytes,
+    header_b64: str,
+    payload_b64: str,
+    sig_b64: str,
+    header: dict,
+    key_candidate: dict | None,
+) -> dict:
+    reasons: list[str] = []
+    header_kid = header.get("kid")
+    if header.get("alg") != "EdDSA":
+        reasons.append(f"JWS header alg is {header.get('alg')!r}, expected 'EdDSA'")
+    if key_candidate is None:
+        reasons.append(f"no key with kid {header_kid!r} was found")
+        return {"verified": False, "kid": header_kid, "reasons": reasons}
+    if key_candidate.get("kid") != header_kid:
+        reasons.append(
+            f"JWS header kid {header_kid!r} does not match the selected key's kid "
+            f"{key_candidate.get('kid')!r}"
+        )
+    sig_ok = False
+    try:
+        x = key_candidate.get("x")
+        if not x:
+            raise ValueError("selected JWK has no 'x' coordinate")
+        public_key = Ed25519PublicKey.from_public_bytes(_b64url_decode(x))
+        public_key.verify(_b64url_decode(sig_b64), f"{header_b64}.{payload_b64}".encode("ascii"))
+        sig_ok = True
+    except InvalidSignature:
+        reasons.append("JWS signature does not verify against the selected key")
+    except Exception as exc:
+        reasons.append(f"could not verify the JWS signature: {exc}")
+    payload_matches = False
+    try:
+        payload_matches = _b64url_decode(payload_b64) == raw_json
+    except Exception as exc:
+        reasons.append(f"JWS payload is not valid base64url: {exc}")
+    if sig_ok and not payload_matches:
+        reasons.append("JWS payload does not byte-for-byte equal the endorsement JSON file")
+    verified = sig_ok and payload_matches and not reasons
+    return {"verified": verified, "kid": header_kid, "reasons": reasons}
+
+
+# ---------------------------------------------------------------------------
+# Check 4: freshness (4.2.1, 6.3)
+# ---------------------------------------------------------------------------
+
+def check_freshness(endorsement: dict, now: datetime) -> dict:
+    reasons: list[str] = []
+    issued_raw = endorsement.get("issued_at")
+    valid_raw = endorsement.get("valid_until")
+    issued_at = valid_until = None
+    if not issued_raw:
+        reasons.append("issued_at is missing")
+    else:
+        try:
+            issued_at = _parse_rfc3339(issued_raw)
+        except InputError as exc:
+            reasons.append(f"issued_at {str(exc)}")
+    if not valid_raw:
+        reasons.append("valid_until is missing")
+    else:
+        try:
+            valid_until = _parse_rfc3339(valid_raw)
+        except InputError as exc:
+            reasons.append(f"valid_until {str(exc)}")
+    if issued_at is not None and valid_until is not None:
+        if valid_until <= issued_at:
+            reasons.append(
+                f"valid_until ({valid_raw}) is not strictly later than issued_at ({issued_raw})"
+            )
+        lower = issued_at - timedelta(seconds=MAX_CLOCK_SKEW_SECONDS)
+        if now < lower or now > valid_until:
+            reasons.append(
+                f"now ({now.isoformat()}) is outside [issued_at - {MAX_CLOCK_SKEW_SECONDS}s, "
+                f"valid_until] = [{lower.isoformat()}, {valid_until.isoformat()}]"
+            )
+    return {
+        "issued_at": issued_raw,
+        "valid_until": valid_raw,
+        "now": now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "max_clock_skew_seconds": MAX_CLOCK_SKEW_SECONDS,
+        "reasons": reasons,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Check 6: anti-rollback (6.3 item 2)
+# ---------------------------------------------------------------------------
+
+def check_rollback(endorsement: dict, previous_doc: dict, previous_digest: str) -> tuple[str, list[str]]:
+    reasons: list[str] = []
+    cur_seq = endorsement.get("sequence_number")
+    prev_seq = previous_doc.get("sequence_number")
+
+    def _plain_int(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool)
+
+    if not (_plain_int(cur_seq) and _plain_int(prev_seq) and cur_seq > prev_seq):
+        reasons.append(
+            f"sequence_number {cur_seq!r} is not strictly greater than the previous {prev_seq!r}"
+        )
+    supersedes = endorsement.get("supersedes")
+    names_previous = isinstance(supersedes, list) and any(
+        isinstance(entry, dict) and str(entry.get("val", "")).lower() == previous_digest.lower()
+        for entry in supersedes
+    )
+    if not names_previous:
+        reasons.append(f"supersedes does not name the previous JWS digest {previous_digest}")
+    return ("ok" if not reasons else "fail"), reasons
+
+
+# ---------------------------------------------------------------------------
+# Checks 7 + 8: transparency-vector range and the embargo field
+# ---------------------------------------------------------------------------
+
+def check_vector(vector: object) -> list[str]:
+    if not isinstance(vector, dict):
+        return ["transparency_vector is missing or not an object"]
+    problems: list[str] = []
+    for key, hi in VECTOR_MAX.items():
+        value = vector.get(key)
+        if not (isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= hi):
+            problems.append(f"transparency_vector.{key} = {value!r} is not an integer in [0, {hi}]")
+    if vector.get("disclosure_timing") == 2 and not (
+        isinstance(vector.get("max_embargo_seconds"), int)
+        and not isinstance(vector.get("max_embargo_seconds"), bool)
+    ):
+        problems.append(
+            "max_embargo_seconds must be an integer when disclosure_timing is 2 "
+            "(embargoed_retrospective, Figure 2)"
+        )
+    return problems
+
+
+# ---------------------------------------------------------------------------
+# Check 9: Table 1 derived tier (3.2)
+# ---------------------------------------------------------------------------
+
+def derive_tier(vector: dict) -> int:
+    """Table 1 (draft-laurie-rats-tmif-00 S3.2): the highest tier whose every
+    minimum vector predicate holds. ``vector`` must already be range-valid."""
+    lg = vector["log_assurance"]
+    vis = vector["artifact_visibility"]
+    tim = vector["disclosure_timing"]
+    rep = vector["refval_reproducibility"]
+    rig = vector["verification_rigor"]
+
+    tier = 0
+    l1b = lg == 2 and vis >= 1
+    if lg >= 1 and vis >= 1:
+        tier = 1  # L1a
+    if l1b:
+        tier = 2  # L1b
+    if l1b and (vis >= 3 or (vis == 2 and rig >= 2)):
+        tier = 3  # L2
+    if l1b and vis == 4 and tim >= 2:
+        tier = 4  # L3
+    l4 = (tier >= 4 and tim == 3 and rep == 2) or (l1b and vis >= 3 and tim >= 2 and rep == 3)
+    if l4:
+        tier = 5  # L4 (build-layer or record-layer; both derive the same code)
+    if l4 and rig >= 4:
+        tier = 6  # L5
+    return tier
+
+
+# ---------------------------------------------------------------------------
+# Checks 7-10 combined per component
+# ---------------------------------------------------------------------------
+
+def check_component(component: object, chain_roots: dict[int, str] | None, chain_given: bool) -> tuple[dict, list[str]]:
+    if not isinstance(component, dict):
+        return {"component_identifier": None}, ["a component entry is not an object"]
+
+    cid = component.get("component_identifier", "<unidentified component>")
+    reasons: list[str] = []
+
+    missing = [f for f in REQUIRED_COMPONENT if f not in component]
+    if missing:
+        reasons.append(f"component {cid}: missing required field(s) {', '.join(missing)}")
+
+    raw_vector = component.get("transparency_vector")
+    vector_problems = check_vector(raw_vector)
+    reasons += [f"component {cid}: {problem}" for problem in vector_problems]
+    vector_out = raw_vector if isinstance(raw_vector, dict) else {}
+
+    tier = derive_tier(vector_out) if not vector_problems else None
+    stated_tier = component.get("derived_tier")
+    if tier is not None and stated_tier is not None and stated_tier != tier:
+        reasons.append(
+            f"component {cid}: stated derived_tier {stated_tier} disagrees with the computed "
+            f"{TIER_NAMES[tier]} ({tier}) — the computed value is never overridden by the claim"
+        )
+
+    roots_out: list[dict] = []
+    any_roots = False
+    all_matched = True
+    computed = {root.lower() for root in chain_roots.values()} if chain_roots else set()
+    for ref in component.get("reference_measurements") or []:
+        if not isinstance(ref, dict) or ref.get("measurement_source") != "runtime_record_root":
+            continue
+        any_roots = True
+        claimed = str(ref.get("val", ""))
+        if not chain_given:
+            status = "not_checked"
+        elif claimed.lower() in computed:
+            status = "matched"
+        else:
+            status = "unmatched"
+            all_matched = False
+            reasons.append(f"component {cid}: runtime_record_root {claimed} did not re-derive from --chain")
+        roots_out.append({"alg": ref.get("alg"), "val": ref.get("val"), "status": status})
+
+    basis = "mechanically_verified" if (any_roots and chain_given and all_matched) else "self_asserted"
+
+    return {
+        "component_identifier": cid,
+        "component_version": component.get("component_version"),
+        "transparency_vector": vector_out,
+        "derived_tier": tier,
+        "derived_tier_name": TIER_NAMES[tier] if tier is not None else None,
+        "stated_derived_tier": stated_tier,
+        "verification_basis": basis,
+        "runtime_record_roots": roots_out,
+    }, reasons
+
+
+# ---------------------------------------------------------------------------
+# Check 10: replay (the leaf rule, then RFC 6962 reduction)
+# ---------------------------------------------------------------------------
+
+def _iter_chain_lines(data: bytes):
+    """Mirror ``for line in open(path, 'rb')`` + ``rstrip(b'\\n')``: every row's
+    exact bytes, without its trailing newline, with no phantom empty row when
+    the file ends in a newline."""
+    if not data:
+        return
+    lines = data.split(b"\n")
+    if lines and lines[-1] == b"":
+        lines = lines[:-1]
+    yield from lines
+
+
+def _leaf_hash(line: bytes) -> bytes:
+    """RFC 6962 leaf hash: SHA-256(0x00 || data)."""
+    return hashlib.sha256(b"\x00" + line).digest()
+
+
+def _node_hash(left: bytes, right: bytes) -> bytes:
+    """RFC 6962 internal node hash: SHA-256(0x01 || left || right)."""
+    return hashlib.sha256(b"\x01" + left + right).digest()
+
+
+def _largest_pow2_below(n: int) -> int:
+    k = 1
+    while k < n:
+        k <<= 1
+    return k >> 1
+
+
+def _tree_hash(leaves: list[bytes]) -> bytes:
+    """RFC 6962 MTH over already-final leaf-hash values (no re-hashing)."""
+    n = len(leaves)
+    if n == 1:
+        return leaves[0]
+    k = _largest_pow2_below(n)
+    return _node_hash(_tree_hash(leaves[:k]), _tree_hash(leaves[k:]))
+
+
+def chain_leaf(line: bytes) -> bytes:
+    """The leaf rule (grip-decision-chain's verify-anchors.js): a row carrying a
+    64-hex ``leaf_sha256`` uses those bytes as its leaf; any other row's leaf is
+    SHA-256(0x00 || exact line bytes without the newline)."""
+    try:
+        obj = json.loads(line)
+    except (ValueError, TypeError):
+        obj = None
+    leaf_sha256 = obj.get("leaf_sha256") if isinstance(obj, dict) else None
+    if isinstance(leaf_sha256, str) and re.fullmatch(r"[0-9a-fA-F]{64}", leaf_sha256):
+        return bytes.fromhex(leaf_sha256)
+    return _leaf_hash(line)
+
+
+def load_chain_roots(source: str, prefixes: list[int]) -> dict[int, str]:
+    data = _load_bytes(source)
+    leaves = [chain_leaf(line) for line in _iter_chain_lines(data)]
+    roots: dict[int, str] = {}
+    for n in prefixes:
+        if 0 < n <= len(leaves):
+            roots[n] = _tree_hash(leaves[:n]).hex()
+    return roots
+
+
+# ---------------------------------------------------------------------------
+# Orchestration
+# ---------------------------------------------------------------------------
+
+def appraise(
+    *,
+    endorsement: dict,
+    raw_json: bytes,
+    header_b64: str,
+    payload_b64: str,
+    sig_b64: str,
+    header: dict,
+    key_candidate: dict | None,
+    key_location: str,
+    key_mode: str,
+    previous_doc: dict | None,
+    previous_digest: str | None,
+    chain_roots: dict[int, str] | None,
+    chain_given: bool,
+    now: datetime,
+) -> dict:
+    reasons: list[str] = []
+
+    sig = verify_signature(raw_json, header_b64, payload_b64, sig_b64, header, key_candidate)
+    reasons += [f"signature: {r}" for r in sig["reasons"]]
+
+    missing = [f for f in REQUIRED_TOP if f not in endorsement]
+    if missing:
+        reasons.append("endorsement is missing required field(s): " + ", ".join(missing))
+
+    fresh = check_freshness(endorsement, now)
+    reasons += [f"freshness: {r}" for r in fresh["reasons"]]
+
+    nonce = endorsement.get("nonce")
+    if nonce is not None:
+        bits = _nonce_bits(nonce)
+        if bits < 64:
+            reasons.append(f"nonce carries fewer than 64 bits (~{bits})")
+
+    if previous_doc is not None:
+        assert previous_digest is not None
+        rollback_status, rollback_reasons = check_rollback(endorsement, previous_doc, previous_digest)
+        reasons += [f"rollback: {r}" for r in rollback_reasons]
+    else:
+        rollback_status = "skipped"
+
+    raw_components = endorsement.get("components")
+    components_out: list[dict] = []
+    if isinstance(raw_components, list):
+        for component in raw_components:
+            comp_out, comp_reasons = check_component(component, chain_roots, chain_given)
+            components_out.append(comp_out)
+            reasons += comp_reasons
+    elif "components" in endorsement:
+        reasons.append("components is present but is not a list")
+
+    return {
+        "tool": "grasp-tmif-evaluate",
+        "tmif_version": endorsement.get("tmif_version"),
+        "system_identifier": endorsement.get("system_identifier"),
+        "system_version": endorsement.get("system_version"),
+        "signature": {"verified": sig["verified"], "kid": sig["kid"]},
+        "key_source": {
+            "mode": key_mode,
+            "location": key_location,
+            "kid": key_candidate.get("kid") if key_candidate else None,
+        },
+        "freshness": {k: v for k, v in fresh.items() if k != "reasons"},
+        "rollback": rollback_status,
+        "components": components_out,
+        "verdict": "pass" if not reasons else "fail",
+        "reasons": reasons,
+    }
+
+
+def _parse_prefixes(chain_arg: str | None, prefixes_arg: str | None) -> list[int]:
+    if bool(chain_arg) != bool(prefixes_arg):
+        raise InputError("--chain and --prefixes must be given together")
+    if not prefixes_arg:
+        return []
+    try:
+        values = [int(p.strip()) for p in prefixes_arg.split(",") if p.strip()]
+    except ValueError as exc:
+        raise InputError(f"--prefixes must be a comma-separated list of integers: {exc}") from exc
+    if not values or any(p <= 0 for p in values):
+        raise InputError("--prefixes must be positive integers")
+    return values
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="grasp-tmif-evaluate",
+        description="Appraise a standalone TMIF endorsement as a Verifier would (draft-laurie-rats-tmif-00).",
+    )
+    parser.add_argument("endorsement", help="the tmif-endorsement JSON — a local path or an https:// URL")
+    parser.add_argument("jws", help="the compact JWS over the endorsement — a local path or an https:// URL")
+    key_group = parser.add_mutually_exclusive_group(required=True)
+    key_group.add_argument("--jwk", help="a single JWK file")
+    key_group.add_argument("--jwks", help="a JWK Set — a local path or an https:// URL")
+    parser.add_argument("--previous", help="a previously-trusted compact JWS, for the anti-rollback check")
+    parser.add_argument("--chain", help="the public runtime-record chain (JSONL) — a local path or an https:// URL")
+    parser.add_argument("--prefixes", help="comma-separated row counts to recompute roots at, e.g. 501,3996")
+    parser.add_argument("--now", help="RFC3339 timestamp to use as the clock (default: the real UTC time)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        now = _parse_rfc3339(args.now) if args.now else datetime.now(timezone.utc)
+        prefixes = _parse_prefixes(args.chain, args.prefixes)
+
+        raw_json = _load_bytes(args.endorsement)
+        endorsement = json.loads(raw_json)
+        if not isinstance(endorsement, dict):
+            raise InputError("the endorsement document is not a JSON object")
+
+        jws_text = _load_bytes(args.jws).decode("utf-8")
+        header_b64, payload_b64, sig_b64 = _split_jws(jws_text)
+        header = json.loads(_b64url_decode(header_b64))
+        if not isinstance(header, dict):
+            raise InputError("the JWS header is not a JSON object")
+
+        key_candidate, key_location, key_mode = _select_key(args.jwk, args.jwks, header.get("kid"))
+
+        previous_doc = previous_digest = None
+        if args.previous:
+            previous_bytes = _load_bytes(args.previous)
+            _, previous_payload_b64, _ = _split_jws(previous_bytes.decode("utf-8"))
+            previous_doc = json.loads(_b64url_decode(previous_payload_b64))
+            if not isinstance(previous_doc, dict):
+                raise InputError("--previous payload is not a JSON object")
+            previous_digest = hashlib.sha256(previous_bytes).hexdigest()
+
+        chain_roots = load_chain_roots(args.chain, prefixes) if args.chain else None
+    except (InputError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    result = appraise(
+        endorsement=endorsement,
+        raw_json=raw_json,
+        header_b64=header_b64,
+        payload_b64=payload_b64,
+        sig_b64=sig_b64,
+        header=header,
+        key_candidate=key_candidate,
+        key_location=key_location,
+        key_mode=key_mode,
+        previous_doc=previous_doc,
+        previous_digest=previous_digest,
+        chain_roots=chain_roots,
+        chain_given=bool(args.chain),
+        now=now,
+    )
+    print(json.dumps(result, indent=2))
+    return 0 if result["verdict"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

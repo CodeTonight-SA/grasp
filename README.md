@@ -22,15 +22,16 @@ GRASP is the **open proof layer** of a wider stack. The position is open-core:
 
 | Piece | What it is | Licence |
 |---|---|---|
-| **GRASP** (this repo) | The proof layer — the reference implementation of cryptographic causation (signed decision chain, signed memory chain, deterministic citation floor). | **AGPL-3.0-only** -- open; the stand-alone receipt verifier `tools/grasp-verify-receipt` is **Apache-2.0** |
+| **GRASP** (this repo) | The proof layer — the reference implementation of cryptographic causation (signed decision chain, signed memory chain, deterministic citation floor). | **AGPL-3.0-only** -- open; two stand-alone tools are **Apache-2.0**: the receipt verifier `tools/grasp-verify-receipt` and the TMIF endorsement evaluator `tools/grasp-tmif-evaluate` |
 | **HAPPI** | The open protocol the stack speaks — a specification, not a black box. GRASP's `cite.verify` is pinned byte-compatible to the HAPPI `cite.verify` verb (happi/1.3). | **Apache-2.0** -- open standard ([happi.md](https://happi.md)), with its SDKs and conformance suite |
 | **GRIP + HAL** | The reasoning + provenance engine (GRIP) and the LLM-agnostic multi-provider substrate (HAL). Not required to produce *or* verify a GRASP record. | **AGPL-3.0** -- open ([GRIP](https://github.com/grip-platform/GRIP), [HAL](https://github.com/grip-platform/HAL)) |
 
 The load-bearing consequence for anyone relying on a record: **GRASP records are
 produced and re-verified by this open package alone** — no GRIP runtime, no HAL,
 no network, no account (see *Verify a receipt* below). The engine is licensed;
-the tool that lets a skeptic check its work is not: `tools/grasp-verify-receipt`
-is Apache-2.0, so anyone may embed it in any product. Deeds, not words.
+the tools that let a skeptic check its work are not: `tools/grasp-verify-receipt`
+and `tools/grasp-tmif-evaluate` are both Apache-2.0, so anyone may embed either
+in any product. Deeds, not words.
 
 ## What is in the box
 
@@ -503,13 +504,17 @@ artifacts (signed chain, in-browser verifier, Bitcoin anchor) are exactly
 what TMIF directs evaluators to verify. Where TMIF Claimants self-assert
 transparency levels, GRASP under-claims by policy — see
 [`docs/tmif.md`](docs/tmif.md) for the signed document, the verifying key,
-and a copy-paste verification snippet.
+and a copy-paste verification snippet. For the full Verifier-side appraisal —
+signature, freshness, anti-rollback, Table 1 tiers, and chain replay — run the
+stand-alone `tools/grasp-tmif-evaluate` (Apache-2.0); see *Check it yourself*
+in [`docs/tmif.md`](docs/tmif.md).
 
 ## Licence
 
-GRASP is **AGPL-3.0-only** (see `LICENSE`), with one exception: the
-stand-alone receipt verifier, `tools/grasp-verify-receipt`, is **Apache-2.0**
-(see `LICENSES/Apache-2.0.txt`).
+GRASP is **AGPL-3.0-only** (see `LICENSE`), with two exceptions: the
+stand-alone receipt verifier, `tools/grasp-verify-receipt`, and the stand-alone
+TMIF endorsement evaluator, `tools/grasp-tmif-evaluate`, are both
+**Apache-2.0** (see `LICENSES/Apache-2.0.txt`).
 
 The split is deliberate. Anyone relying on a GRASP record must be able to read,
 run and modify the exact code that produced it, including when that code is
