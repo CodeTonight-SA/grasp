@@ -41,9 +41,10 @@ header, byte-for-byte:
 
 (YAML and Markdown files do not carry the header.)
 
-The one exception is the stand-alone receipt verifier,
-`tools/grasp-verify-receipt`, which is **Apache-2.0** (see
-`LICENSES/Apache-2.0.txt`). A contribution to that file is licensed under
+The exceptions are two stand-alone tools: the receipt verifier,
+`tools/grasp-verify-receipt`, and the TMIF endorsement evaluator,
+`tools/grasp-tmif-evaluate` — both **Apache-2.0** (see
+`LICENSES/Apache-2.0.txt`). A contribution to either file is licensed under
 Apache-2.0. The SPDX header after the file's shebang line is the authoritative
 marker of its licence:
 

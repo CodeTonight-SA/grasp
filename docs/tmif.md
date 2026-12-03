@@ -128,6 +128,43 @@ blocks' merkle roots against blockstream.info; without `--explorer` it stops
 short and reports INCOMPLETE, because the Bitcoin step is yours to run against
 a view of the chain you trust.
 
+## Check it yourself
+
+The snippet above checks the JWS and the payload bytes. For the full
+Verifier-side appraisal — freshness, anti-rollback, Table 1 tiers per
+component, and a replay of the `runtime_record_root` claims against the
+public chain — run the stand-alone
+[`tools/grasp-tmif-evaluate`](../tools/grasp-tmif-evaluate) (Apache-2.0; see
+the repository [Licence](../README.md#licence) section). It needs only
+Python and `cryptography` (`pip install cryptography`) — no GRIP runtime, no
+account, and no network beyond the `https://` sources you give it:
+
+```bash
+python3 tools/grasp-tmif-evaluate \
+  docs/tmif/grasp-tmif-claimant.json \
+  docs/tmif/grasp-tmif-claimant.jws \
+  --jwks https://codetonight.co.za/.well-known/jwks.json \
+  --chain https://raw.githubusercontent.com/CodeTonight-SA/grip-decision-chain/main/idr-public.jsonl \
+  --prefixes 501,3996
+```
+
+`--jwks` fetches the out-of-band key set described above instead of trusting
+the JWK committed beside the signature in this repository. `--chain`
+recomputes the two `runtime_record_root` claims (§3.3) from the public
+`idr-public.jsonl` at the row counts those claims name — including the leaf
+rule for the 52 redacted rows (`leaf_sha256`) — so a tampered or truncated
+chain fails that check loudly rather than passing silently. Pass
+`--jwk tmif/claimant-public-key.jwk.json` instead of `--jwks` to verify the
+signature without any network call at all.
+
+Exit 0 means every check passed; exit 1 prints the same JSON appraisal with a
+`reasons` list naming what failed; exit 2 means an input could not even be
+loaded (a bad path, an unreachable URL), which is a usage problem, not a
+finding about the document. This Claimant expires `2027-03-02` — pass
+`--now <RFC3339>` to check it against a different clock, or expect the
+freshness check to fail after that date until a refreshed `.jws` is
+published.
+
 ## Falsifier
 
 This positioning is wrong — and this document gets re-examined — if TMIF
