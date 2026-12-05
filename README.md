@@ -116,19 +116,23 @@ into a verified one, and it never changes whether a receipt is safe to file.
 
 ## Signing, honestly stated
 
-Records are hash-chained and Merkle-rooted; sealed **HMAC-SHA256 by default**
-over a locally held key (`GRASP_SIGNING_KEY` env var, or a key file created on
-first use under `~/.grasp/keys/` with 0600 permissions — the key never enters a
-record; only signatures and a short key fingerprint do). Asymmetric signing is
-now first-class: **Ed25519**, post-quantum **ML-DSA-65** (FIPS 204), and the
-dual `ed25519+ml-dsa-65` hybrid, selected via `GRASP_SIGNING_SCHEME` — the
-default is `ed25519` when the optional `cryptography` package is installed
-(`pip install "grasp-provenance[pqc] @ git+https://github.com/CodeTonight-SA/grasp"`), else HMAC-SHA256. `grasp keygen`
-generates keypairs and prints the public key + fingerprint for publication; the
-verifier resolves verification keys from `GRASP_*_PUB`, `GRASP_VERIFY_KEYS`, or
-`<home>/keys/<scheme>.pub`, and marks schemes it cannot check as `DEGRADED` —
-monotone toward safe, never upgraded to `VERIFIED`. The private seed never
-enters a record.
+Records are hash-chained, Merkle-rooted and signed, by default with **Ed25519**
+over a private seed created on first use under `~/.grasp/keys/` with 0600
+permissions. The seed never enters a record; only signatures and a short key
+fingerprint do. Post-quantum **ML-DSA-65** (FIPS 204) and the dual
+`ed25519+ml-dsa-65` hybrid are selected via `GRASP_SIGNING_SCHEME`.
+
+These three schemes need the `cryptography` package, which the `pqc` extra
+brings (`pip install "grasp-provenance[pqc] @ git+https://github.com/CodeTonight-SA/grasp"`).
+Without it GRASP **refuses to sign**: the only scheme left is shared-key
+HMAC-SHA256, and a stranger cannot verify a record sealed that way. To use that
+scheme anyway, ask for it: `GRASP_SIGNING_SCHEME=hmac-sha256`, a key of your own
+in `GRASP_SIGNING_KEY`, or `GRASP_ALLOW_HMAC_FALLBACK=1`.
+
+`grasp keygen` generates keypairs and prints the public key + fingerprint for
+publication; the verifier resolves verification keys from `GRASP_*_PUB`,
+`GRASP_VERIFY_KEYS`, or `<home>/keys/<scheme>.pub`, and marks schemes it cannot
+check as `DEGRADED` — monotone toward safe, never upgraded to `VERIFIED`.
 
 ## What GRASP proves — and what it doesn't
 
@@ -136,7 +140,7 @@ The full trust-boundary document lives at
 [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md): the six adversaries the design
 considers, which attacks the arithmetic defeats (outsider tampering,
 truncation-after-anchor, damaged ledgers, scheme downgrade), which it only
-*bounds* (the key holder under symmetric default; time against the Bitcoin
+*bounds* (the key holder; time against the Bitcoin
 clock rather than an eIDAS-qualified authority), and the ordered hardening
 roadmap that closes the gaps. We publish it deliberately — a verifier you
 cannot threat-model is marketing.
@@ -235,7 +239,17 @@ repository is simultaneously a **Claude Code plugin + one-plugin marketplace**
 an **Antigravity plugin**. One prerequisite for every local host:
 
 ```bash
-pipx install "git+https://github.com/CodeTonight-SA/grasp"   # puts grasp-mcp on PATH
+pipx install "grasp-provenance[pqc] @ git+https://github.com/CodeTonight-SA/grasp"   # puts grasp-mcp on PATH
+```
+
+The `[pqc]` part brings the `cryptography` package that signs the records. An
+install without it starts and lists its tools, but `grasp_record_decision`,
+`grasp_record_belief` and `grasp_prove_claim` all fail with
+`SigningBackendUnavailable`. To repair one, add the package to the same pipx
+environment and restart the host:
+
+```bash
+pipx inject grasp-provenance "cryptography>=48"
 ```
 
 | Host | Install | Guide |

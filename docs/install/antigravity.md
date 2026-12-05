@@ -4,7 +4,7 @@ Antigravity's `agy` CLI installs GRASP straight from this repository — this
 exact flow was verified working live on 2026-07-08:
 
 ```bash
-pipx install "git+https://github.com/CodeTonight-SA/grasp"   # puts grasp-mcp on PATH
+pipx install "grasp-provenance[pqc] @ git+https://github.com/CodeTonight-SA/grasp"   # puts grasp-mcp on PATH
 agy plugin install https://github.com/CodeTonight-SA/grasp
 ```
 
