@@ -64,6 +64,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Strict scheme mode** — `grasp verify --strict` refuses unverifiable records
   and reports a per-scheme histogram (F4).
 
+### Fixed
+
+- **The documented install command now gives an install that can sign.** The
+  README and the six local host guides installed GRASP without its `pqc` extra,
+  so a fresh install had no `cryptography` package. Since the refusal above
+  (GRASP#20), `grasp_record_decision`, `grasp_record_belief` and
+  `grasp_prove_claim` failed there with `SigningBackendUnavailable`. The command
+  now asks for `grasp-provenance[pqc]`. The README states the default scheme as
+  it is (Ed25519, or a refusal) and how to repair an install made with the old
+  command, and a test fails when a documented install command drops the extra.
+
 ### Security
 
 - **`grasp_prove_claim`'s `source_path` argument is now confined and off by

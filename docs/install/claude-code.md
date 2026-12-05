@@ -10,7 +10,7 @@ The plugin launches the MCP server by command name, so install the package
 first:
 
 ```bash
-pipx install "git+https://github.com/CodeTonight-SA/grasp"
+pipx install "grasp-provenance[pqc] @ git+https://github.com/CodeTonight-SA/grasp"
 ```
 
 ## 2. Install the plugin
