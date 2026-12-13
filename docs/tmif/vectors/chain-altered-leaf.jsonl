@@ -1,0 +1,5 @@
+{"body":"synthetic record zero","kind":"decision","seq":0}
+{"body":"synthetic record one","kind":"belief","seq":1}
+{"leaf_sha256":"0aa8e5c25c0d2bac904ea988e8af4e260139bed0fb1961f854677fdf8b95ddde","redacted":true,"seq":2}
+{"body":"synthetic record three","kind":"claim","seq":3}
+{"leaf_sha256":"c4591635e4ef01c4a0a6b783c1fa762ef1173ae09d022a9291e2498496801e3d","redacted":true,"seq":4}

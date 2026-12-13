@@ -165,6 +165,52 @@ finding about the document. This Claimant expires `2027-03-02` — pass
 freshness check to fail after that date until a refreshed `.jws` is
 published.
 
+## What the Evaluator verifies, and what it only reports
+
+The Evaluator checks the signature, the key binding, freshness, rollback (with
+`--previous`), the vector ranges and the Table 1 tier. With `--chain` it also
+re-derives every `runtime_record_root` from the published records. It checks
+nothing else: not an OpenTimestamps proof or a Bitcoin block, not a SCITT
+Receipt or a witness signature, not when or where the records were published,
+not an audit and not a formal proof. Every appraisal lists those limits under
+`not_checked`.
+
+So the appraisal reports a basis **for each vector dimension**, in
+`dimension_basis`. §3.3 of the draft separates a self-asserted claim from a
+mechanically demonstrable one, and this is where the appraisal shows it:
+
+- `refval_reproducibility` reads `mechanically_verified` when the component
+  declares `deterministic_replay` and every root it names re-derived from
+  `--chain` in that run.
+- The other four dimensions read `self_asserted`. The Evaluator reports the
+  values the Claimant declared, and has no check that bears on them.
+
+A component's `verification_basis` is the weakest basis among the dimensions
+that its Table 1 tier reads, and `tier_dimensions` names them. For this
+Claimant's decision chain the derived tier is L4, which reads `log_assurance`,
+`artifact_visibility`, `disclosure_timing` and `refval_reproducibility`. The
+replay verifies one of those four, so the component reads `self_asserted`.
+Every tier above L0 reads `log_assurance` and `artifact_visibility`, and the
+Evaluator checks neither. So in this version no component as a whole can read
+`mechanically_verified`. L0 reads no dimension, demonstrates nothing, and
+reads `self_asserted` too. The Claimant states that its roots are anchored in
+Bitcoin with OpenTimestamps, and
+[`tmif/anchor/`](tmif/anchor/README.md) holds the proof and a checker for the
+501-row root. That check is a separate step, and it is not part of this tool.
+When an appraisal fails, every basis reads `not_appraised`.
+
+The first release of the Evaluator (commit 653b391) set one basis for the
+whole component from the replay alone. Todd Kirton ran it on two synthetic
+endorsements that differed
+only in their declared `verification_rigor`. He reported on the RATS list on
+9 December 2026 that both passed, that one derived L5, and that both read
+`mechanically_verified` although nothing had checked a proof
+([his message](https://mailarchive.ietf.org/arch/msg/rats/2DbKdVB_uEQjiNFr_LOxRjHzzcw/)).
+He was right. His nine cases are now tests. They are published as vectors in
+[`tmif/vectors/`](tmif/vectors/README.md), with a redacted bundle and a chain
+that lost a row, beside the leaf rule in prose, so that a reader can be
+written without this code.
+
 ## Falsifier
 
 This positioning is wrong — and this document gets re-examined — if TMIF

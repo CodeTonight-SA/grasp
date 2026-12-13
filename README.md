@@ -514,7 +514,9 @@ in [`docs/tmif.md`](docs/tmif.md).
 GRASP is **AGPL-3.0-only** (see `LICENSE`), with two exceptions: the
 stand-alone receipt verifier, `tools/grasp-verify-receipt`, and the stand-alone
 TMIF endorsement evaluator, `tools/grasp-tmif-evaluate`, are both
-**Apache-2.0** (see `LICENSES/Apache-2.0.txt`).
+**Apache-2.0** (see `LICENSES/Apache-2.0.txt`). The TMIF test vectors in
+`docs/tmif/vectors/` are Apache-2.0 too, so anyone may copy them into a test
+suite.
 
 The split is deliberate. Anyone relying on a GRASP record must be able to read,
 run and modify the exact code that produced it, including when that code is

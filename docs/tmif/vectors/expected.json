@@ -1,0 +1,373 @@
+{
+  "draft": "draft-laurie-rats-tmif-00",
+  "key": "test-key.jwk.json",
+  "roots": {
+    "3": "f34375a02683843694de9c5ea3e725aca345f8cd9ae6df7d451a1794a9d7feb0",
+    "5": "3f30c3b650e0e853de085541d00f4c2f14c53537cc348bae15d95e246af226f1"
+  },
+  "cases": [
+    {
+      "case": "baseline",
+      "why": "Both roots re-derive. The replay is verified; the tier still rests on declared values.",
+      "endorsement": "endorsement-rigor-1.json",
+      "jws": "endorsement-rigor-1.jws",
+      "chain": "chain-full.jsonl",
+      "prefixes": "3,5",
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 0,
+        "verdict": "pass",
+        "derived_tier": 5,
+        "derived_tier_name": "L4",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility"
+        ],
+        "verification_basis": "self_asserted",
+        "dimension_basis": {
+          "log_assurance": "self_asserted",
+          "artifact_visibility": "self_asserted",
+          "disclosure_timing": "self_asserted",
+          "refval_reproducibility": "mechanically_verified",
+          "verification_rigor": "self_asserted"
+        },
+        "root_status": [
+          "matched",
+          "matched"
+        ]
+      }
+    },
+    {
+      "case": "rigor_4",
+      "why": "The declared-rigor case. A typed rigor of 4 lifts the tier to L5; nothing checked a proof.",
+      "endorsement": "endorsement-rigor-4.json",
+      "jws": "endorsement-rigor-4.jws",
+      "chain": "chain-full.jsonl",
+      "prefixes": "3,5",
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 0,
+        "verdict": "pass",
+        "derived_tier": 6,
+        "derived_tier_name": "L5",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility",
+          "verification_rigor"
+        ],
+        "verification_basis": "self_asserted",
+        "dimension_basis": {
+          "log_assurance": "self_asserted",
+          "artifact_visibility": "self_asserted",
+          "disclosure_timing": "self_asserted",
+          "refval_reproducibility": "mechanically_verified",
+          "verification_rigor": "self_asserted"
+        },
+        "root_status": [
+          "matched",
+          "matched"
+        ]
+      }
+    },
+    {
+      "case": "baseline_no_chain",
+      "why": "No chain given, so nothing is replayed and every dimension is declared.",
+      "endorsement": "endorsement-rigor-1.json",
+      "jws": "endorsement-rigor-1.jws",
+      "chain": null,
+      "prefixes": null,
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 0,
+        "verdict": "pass",
+        "derived_tier": 5,
+        "derived_tier_name": "L4",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility"
+        ],
+        "verification_basis": "self_asserted",
+        "dimension_basis": {
+          "log_assurance": "self_asserted",
+          "artifact_visibility": "self_asserted",
+          "disclosure_timing": "self_asserted",
+          "refval_reproducibility": "self_asserted",
+          "verification_rigor": "self_asserted"
+        },
+        "root_status": [
+          "not_checked",
+          "not_checked"
+        ]
+      }
+    },
+    {
+      "case": "rigor_4_no_chain",
+      "why": "As above, with the declared rigor of 4.",
+      "endorsement": "endorsement-rigor-4.json",
+      "jws": "endorsement-rigor-4.jws",
+      "chain": null,
+      "prefixes": null,
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 0,
+        "verdict": "pass",
+        "derived_tier": 6,
+        "derived_tier_name": "L5",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility",
+          "verification_rigor"
+        ],
+        "verification_basis": "self_asserted",
+        "dimension_basis": {
+          "log_assurance": "self_asserted",
+          "artifact_visibility": "self_asserted",
+          "disclosure_timing": "self_asserted",
+          "refval_reproducibility": "self_asserted",
+          "verification_rigor": "self_asserted"
+        },
+        "root_status": [
+          "not_checked",
+          "not_checked"
+        ]
+      }
+    },
+    {
+      "case": "baseline_root_mismatch",
+      "why": "An altered leaf_sha256 changes both roots, so the appraisal fails.",
+      "endorsement": "endorsement-rigor-1.json",
+      "jws": "endorsement-rigor-1.jws",
+      "chain": "chain-altered-leaf.jsonl",
+      "prefixes": "3,5",
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 1,
+        "verdict": "fail",
+        "derived_tier": 5,
+        "derived_tier_name": "L4",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility"
+        ],
+        "verification_basis": "not_appraised",
+        "dimension_basis": {
+          "log_assurance": "not_appraised",
+          "artifact_visibility": "not_appraised",
+          "disclosure_timing": "not_appraised",
+          "refval_reproducibility": "not_appraised",
+          "verification_rigor": "not_appraised"
+        },
+        "root_status": [
+          "unmatched",
+          "unmatched"
+        ]
+      }
+    },
+    {
+      "case": "rigor_4_root_mismatch",
+      "why": "As above, with the declared rigor of 4.",
+      "endorsement": "endorsement-rigor-4.json",
+      "jws": "endorsement-rigor-4.jws",
+      "chain": "chain-altered-leaf.jsonl",
+      "prefixes": "3,5",
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 1,
+        "verdict": "fail",
+        "derived_tier": 6,
+        "derived_tier_name": "L5",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility",
+          "verification_rigor"
+        ],
+        "verification_basis": "not_appraised",
+        "dimension_basis": {
+          "log_assurance": "not_appraised",
+          "artifact_visibility": "not_appraised",
+          "disclosure_timing": "not_appraised",
+          "refval_reproducibility": "not_appraised",
+          "verification_rigor": "not_appraised"
+        },
+        "root_status": [
+          "unmatched",
+          "unmatched"
+        ]
+      }
+    },
+    {
+      "case": "bad_signature",
+      "why": "The roots re-derive, but the signature fails, so no basis is reported.",
+      "endorsement": "endorsement-rigor-4.json",
+      "jws": "endorsement-rigor-4.bad-signature.jws",
+      "chain": "chain-full.jsonl",
+      "prefixes": "3,5",
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 1,
+        "verdict": "fail",
+        "derived_tier": 6,
+        "derived_tier_name": "L5",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility",
+          "verification_rigor"
+        ],
+        "verification_basis": "not_appraised",
+        "dimension_basis": {
+          "log_assurance": "not_appraised",
+          "artifact_visibility": "not_appraised",
+          "disclosure_timing": "not_appraised",
+          "refval_reproducibility": "not_appraised",
+          "verification_rigor": "not_appraised"
+        },
+        "root_status": [
+          "matched",
+          "matched"
+        ]
+      }
+    },
+    {
+      "case": "expired",
+      "why": "The roots re-derive, but the endorsement has expired, so no basis is reported.",
+      "endorsement": "endorsement-rigor-4.json",
+      "jws": "endorsement-rigor-4.jws",
+      "chain": "chain-full.jsonl",
+      "prefixes": "3,5",
+      "now": "2027-06-01T00:00:00Z",
+      "expect": {
+        "exit": 1,
+        "verdict": "fail",
+        "derived_tier": 6,
+        "derived_tier_name": "L5",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility",
+          "verification_rigor"
+        ],
+        "verification_basis": "not_appraised",
+        "dimension_basis": {
+          "log_assurance": "not_appraised",
+          "artifact_visibility": "not_appraised",
+          "disclosure_timing": "not_appraised",
+          "refval_reproducibility": "not_appraised",
+          "verification_rigor": "not_appraised"
+        },
+        "root_status": [
+          "matched",
+          "matched"
+        ]
+      }
+    },
+    {
+      "case": "invalid_rigor",
+      "why": "A rigor of 5 is out of range, so no tier is derived and no basis is reported.",
+      "endorsement": "endorsement-rigor-5.json",
+      "jws": "endorsement-rigor-5.jws",
+      "chain": "chain-full.jsonl",
+      "prefixes": "3,5",
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 1,
+        "verdict": "fail",
+        "derived_tier": null,
+        "derived_tier_name": null,
+        "tier_dimensions": null,
+        "verification_basis": "not_appraised",
+        "dimension_basis": {
+          "log_assurance": "not_appraised",
+          "artifact_visibility": "not_appraised",
+          "disclosure_timing": "not_appraised",
+          "refval_reproducibility": "not_appraised",
+          "verification_rigor": "not_appraised"
+        },
+        "root_status": [
+          "matched",
+          "matched"
+        ]
+      }
+    },
+    {
+      "case": "redacted_bundle",
+      "why": "Two rows are redacted and keep leaf_sha256. Both roots re-derive unchanged.",
+      "endorsement": "endorsement-rigor-1.json",
+      "jws": "endorsement-rigor-1.jws",
+      "chain": "chain-redacted.jsonl",
+      "prefixes": "3,5",
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 0,
+        "verdict": "pass",
+        "derived_tier": 5,
+        "derived_tier_name": "L4",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility"
+        ],
+        "verification_basis": "self_asserted",
+        "dimension_basis": {
+          "log_assurance": "self_asserted",
+          "artifact_visibility": "self_asserted",
+          "disclosure_timing": "self_asserted",
+          "refval_reproducibility": "mechanically_verified",
+          "verification_rigor": "self_asserted"
+        },
+        "root_status": [
+          "matched",
+          "matched"
+        ]
+      }
+    },
+    {
+      "case": "row_removed",
+      "why": "One row is missing. The root over three rows holds; the root over five cannot be derived.",
+      "endorsement": "endorsement-rigor-1.json",
+      "jws": "endorsement-rigor-1.jws",
+      "chain": "chain-row-removed.jsonl",
+      "prefixes": "3,5",
+      "now": "2026-12-12T12:00:00Z",
+      "expect": {
+        "exit": 1,
+        "verdict": "fail",
+        "derived_tier": 5,
+        "derived_tier_name": "L4",
+        "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility",
+          "disclosure_timing",
+          "refval_reproducibility"
+        ],
+        "verification_basis": "not_appraised",
+        "dimension_basis": {
+          "log_assurance": "not_appraised",
+          "artifact_visibility": "not_appraised",
+          "disclosure_timing": "not_appraised",
+          "refval_reproducibility": "not_appraised",
+          "verification_rigor": "not_appraised"
+        },
+        "root_status": [
+          "matched",
+          "unmatched"
+        ]
+      }
+    }
+  ]
+}
