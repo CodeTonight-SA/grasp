@@ -31,6 +31,24 @@ Checks (all deterministic; any FAIL sets the verdict to "fail" and exit 1):
                    recomputed under the published leaf rule and marked
                    matched / unmatched against the chain.
 
+What "verified" covers (section 3.3). The appraisal reports a basis for each
+vector dimension in ``dimension_basis``. This tool can establish one of the
+five: ``refval_reproducibility`` reads ``mechanically_verified`` when the
+component declares deterministic_replay and every runtime_record_root it names
+re-derives from --chain in this run. The other four stay ``self_asserted``,
+because no anchor proof, Receipt, witness signature, publication, audit or
+formal proof is checked here; ``not_checked`` in the output lists them. A
+component's ``verification_basis`` is the weakest basis among the dimensions
+that its Table 1 tier reads, which ``tier_dimensions`` names. So a tier
+derived from declared values is never labelled verified because one of those
+values was replayed. Every tier above L0 reads log_assurance and
+artifact_visibility, and this tool checks neither, so in this version no
+component as a whole can read ``mechanically_verified``. When the verdict is
+"fail", every basis reads ``not_appraised``. The first release (commit
+653b391) set one basis for the whole component from the replay alone. Todd
+Kirton's reproduction on the RATS list (9 December 2026) showed that an L5
+derived from a declared rigor then read as mechanically verified.
+
 Usage:
   grasp-tmif-evaluate ENDORSEMENT JWS (--jwk FILE | --jwks URL-or-FILE)
       [--previous JWS] [--chain PATH-or-URL --prefixes N,N] [--now RFC3339]
@@ -64,6 +82,20 @@ VECTOR_MAX = {
     "verification_rigor": 4,
 }
 TIER_NAMES = ["L0", "L1a", "L1b", "L2", "L3", "L4", "L5"]
+TOOL_VERSION = "0.2.0"
+DIMENSIONS = tuple(VECTOR_MAX)
+SELF_ASSERTED = "self_asserted"
+MECHANICALLY_VERIFIED = "mechanically_verified"
+NOT_APPRAISED = "not_appraised"
+# What this tool never checks. Printed in every appraisal, so the limits travel
+# with the result and not only with the documentation.
+NOT_CHECKED = (
+    "anchor_proofs",
+    "receipts_and_witness_signatures",
+    "publication_and_disclosure_timing",
+    "audits",
+    "formal_proofs",
+)
 REQUIRED_TOP = (
     "tmif_version", "system_identifier", "system_version",
     "issued_at", "valid_until", "components",
@@ -321,7 +353,8 @@ def check_vector(vector: object) -> list[str]:
 
 def derive_tier(vector: dict) -> int:
     """Table 1 (draft-laurie-rats-tmif-00 S3.2): the highest tier whose every
-    minimum vector predicate holds. ``vector`` must already be range-valid."""
+    minimum vector predicate holds. ``vector`` must already be range-valid.
+    ``tier_dimensions`` below mirrors these predicates: change both together."""
     lg = vector["log_assurance"]
     vis = vector["artifact_visibility"]
     tim = vector["disclosure_timing"]
@@ -344,6 +377,44 @@ def derive_tier(vector: dict) -> int:
     if l4 and rig >= 4:
         tier = 6  # L5
     return tier
+
+
+# ---------------------------------------------------------------------------
+# Evidentiary basis (3.3): one per dimension, then the weakest behind a tier
+# ---------------------------------------------------------------------------
+
+def tier_dimensions(vector: dict, tier: int) -> tuple[str, ...]:
+    """The dimensions whose declared values the Table 1 predicates of ``tier``
+    read for this vector, in vector order. It mirrors ``derive_tier``. L0 is
+    what is left when no predicate holds, so it reads none. ``vector`` must
+    already be range-valid."""
+    if tier == 0:
+        return ()
+    dims = ["log_assurance", "artifact_visibility"]
+    if tier >= 4:
+        dims.append("disclosure_timing")
+    if tier >= 5:
+        dims.append("refval_reproducibility")
+    if tier == 6 or (tier == 3 and vector["artifact_visibility"] == 2):
+        dims.append("verification_rigor")
+    return tuple(dims)
+
+
+def dimension_basis(vector: dict, replayed: bool) -> dict[str, str]:
+    """One basis per dimension. Only refval_reproducibility can be demonstrated
+    here, and only for a declared deterministic_replay (3) whose every named
+    root re-derived in this run. Nothing this tool checks bears on the rest."""
+    basis = {dim: SELF_ASSERTED for dim in DIMENSIONS}
+    if replayed and vector.get("refval_reproducibility") == 3:
+        basis["refval_reproducibility"] = MECHANICALLY_VERIFIED
+    return basis
+
+
+def weakest_basis(bases: list[str]) -> str:
+    """A set of claims is only as well founded as its least founded member."""
+    if bases and all(b == MECHANICALLY_VERIFIED for b in bases):
+        return MECHANICALLY_VERIFIED
+    return SELF_ASSERTED
 
 
 # ---------------------------------------------------------------------------
@@ -393,14 +464,19 @@ def check_component(component: object, chain_roots: dict[int, str] | None, chain
             reasons.append(f"component {cid}: runtime_record_root {claimed} did not re-derive from --chain")
         roots_out.append({"alg": ref.get("alg"), "val": ref.get("val"), "status": status})
 
-    basis = "mechanically_verified" if (any_roots and chain_given and all_matched) else "self_asserted"
+    replayed = any_roots and chain_given and all_matched
+    per_dimension = dimension_basis(vector_out, replayed)
+    reads = tier_dimensions(vector_out, tier) if tier is not None else None
+    basis = weakest_basis([per_dimension[dim] for dim in reads or ()])
 
     return {
         "component_identifier": cid,
         "component_version": component.get("component_version"),
         "transparency_vector": vector_out,
+        "dimension_basis": per_dimension,
         "derived_tier": tier,
         "derived_tier_name": TIER_NAMES[tier] if tier is not None else None,
+        "tier_dimensions": list(reads) if reads is not None else None,
         "stated_derived_tier": stated_tier,
         "verification_basis": basis,
         "runtime_record_roots": roots_out,
@@ -529,8 +605,17 @@ def appraise(
     elif "components" in endorsement:
         reasons.append("components is present but is not a list")
 
+    if reasons:
+        # A failed appraisal establishes nothing, so no component keeps a
+        # basis. The per-root statuses stay: they are measurements.
+        for comp_out in components_out:
+            if "verification_basis" in comp_out:
+                comp_out["verification_basis"] = NOT_APPRAISED
+                comp_out["dimension_basis"] = {dim: NOT_APPRAISED for dim in DIMENSIONS}
+
     return {
         "tool": "grasp-tmif-evaluate",
+        "tool_version": TOOL_VERSION,
         "tmif_version": endorsement.get("tmif_version"),
         "system_identifier": endorsement.get("system_identifier"),
         "system_version": endorsement.get("system_version"),
@@ -543,6 +628,7 @@ def appraise(
         "freshness": {k: v for k, v in fresh.items() if k != "reasons"},
         "rollback": rollback_status,
         "components": components_out,
+        "not_checked": list(NOT_CHECKED),
         "verdict": "pass" if not reasons else "fail",
         "reasons": reasons,
     }

@@ -179,6 +179,63 @@ def test_published_claimant_passes():
     assert all(c["stated_derived_tier"] is None for c in result["components"])
 
 
+def test_published_claimant_without_a_chain_is_all_declared():
+    """No --chain here (no network), so nothing is replayed: every dimension
+    of every component is a declaration, and the appraisal says what the tool
+    never checks."""
+    result, _ = _appraise(
+        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
+    )
+    assert {c["verification_basis"] for c in result["components"]} == {"self_asserted"}
+    assert {b for c in result["components"] for b in c["dimension_basis"].values()} == {"self_asserted"}
+    assert result["tool_version"] == "0.2.0"
+    assert "anchor_proofs" in result["not_checked"]
+    reads = {c["component_identifier"]: c["tier_dimensions"] for c in result["components"]}
+    assert reads["urn:codetonight:component:grasp-engine"] == []
+    assert reads["urn:codetonight:component:grip-public-decision-chain"] == [_LG, _VIS, _TIM, _REP]
+
+
+# The five dimensions, in vector order.
+_LG, _VIS, _TIM, _REP, _RIG = (
+    "log_assurance", "artifact_visibility", "disclosure_timing",
+    "refval_reproducibility", "verification_rigor",
+)
+# (vector, tier, the dimensions that tier's Table 1 predicates read), stated by
+# hand: one row for each tier and for each branch of a tier.
+TIER_READ_CASES = [
+    ((0, 0, 0, 0, 0), "L0", []),
+    ((1, 1, 0, 0, 0), "L1a", [_LG, _VIS]),
+    ((2, 1, 0, 0, 0), "L1b", [_LG, _VIS]),
+    ((2, 3, 0, 0, 0), "L2", [_LG, _VIS]),
+    ((2, 2, 0, 0, 2), "L2", [_LG, _VIS, _RIG]),
+    ((2, 4, 3, 0, 0), "L3", [_LG, _VIS, _TIM]),
+    ((2, 4, 3, 2, 0), "L4", [_LG, _VIS, _TIM, _REP]),
+    ((2, 3, 3, 3, 0), "L4", [_LG, _VIS, _TIM, _REP]),
+    ((2, 3, 3, 3, 4), "L5", [_LG, _VIS, _TIM, _REP, _RIG]),
+]
+
+
+@pytest.mark.parametrize(
+    "vector,tier_name,reads", TIER_READ_CASES,
+    ids=[f"{tier}-{''.join(map(str, vector))}" for vector, tier, _ in TIER_READ_CASES],
+)
+def test_tier_dimensions_name_what_each_tier_reads(tmp_path, keypair, jwk_path, vector, tier_name, reads):
+    """``verification_basis`` is the weakest basis among these dimensions. Each
+    tier above L0 reads two that this tool cannot check, so a declaration alone
+    never reads as verified."""
+    key, _ = keypair
+    doc = _base_doc()
+    doc["components"][0]["transparency_vector"] = dict(zip((_LG, _VIS, _TIM, _REP, _RIG), vector))
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    comp = result["components"][0]
+    assert code == 0
+    assert comp["derived_tier_name"] == tier_name
+    assert comp["tier_dimensions"] == reads
+    assert comp["verification_basis"] == "self_asserted"
+
+
 # ---------------------------------------------------------------------------
 # 2-3. Signature (checks 1-2)
 # ---------------------------------------------------------------------------
@@ -415,8 +472,12 @@ def test_chain_replay_matches_with_redacted_row(tmp_path, keypair, jwk_path):
     assert code == 0
     assert result["verdict"] == "pass"
     comp = result["components"][0]
-    assert comp["verification_basis"] == "mechanically_verified"
     assert {root["status"] for root in comp["runtime_record_roots"]} == {"matched"}
+    # The roots re-derive, but this endorsement declares refval_reproducibility 0
+    # (rvp_asserted), not deterministic_replay, so the replay verifies no
+    # declared dimension and no basis rises.
+    assert comp["dimension_basis"]["refval_reproducibility"] == "self_asserted"
+    assert comp["verification_basis"] == "self_asserted"
 
 
 def test_tampered_chain_does_not_match(tmp_path, keypair, jwk_path):
@@ -433,7 +494,8 @@ def test_tampered_chain_does_not_match(tmp_path, keypair, jwk_path):
     assert code == 1
     assert result["verdict"] == "fail"
     comp = result["components"][0]
-    assert comp["verification_basis"] == "self_asserted"
+    assert comp["verification_basis"] == "not_appraised"
+    assert set(comp["dimension_basis"].values()) == {"not_appraised"}
     assert {root["status"] for root in comp["runtime_record_roots"]} == {"unmatched"}
     assert any("did not re-derive" in r for r in result["reasons"])
 
@@ -448,3 +510,118 @@ def test_nonexistent_endorsement_file_exits_2(tmp_path, jwk_path):
     assert proc.returncode == 2
     assert proc.stdout == ""
     assert "error:" in proc.stderr
+
+
+# ---------------------------------------------------------------------------
+# 17-20. The published vectors (docs/tmif/vectors) and the evidentiary basis
+# ---------------------------------------------------------------------------
+#
+# The cases ``baseline`` to ``invalid_rigor`` follow, by name, the nine cases
+# of Todd Kirton's reproduction (IETF RATS list, 9 December 2026). It showed
+# that the first release printed ``mechanically_verified`` beside an L5 that
+# was derived from a declared rigor. The expected results are stated by hand in
+# the vectors' generate.py; they are not copied from this tool's output.
+
+VECTORS = ROOT / "docs" / "tmif" / "vectors"
+EXPECTED = json.loads((VECTORS / "expected.json").read_text(encoding="utf-8"))
+
+
+def _run_case(case: dict) -> tuple[dict, int]:
+    args = [
+        str(VECTORS / case["endorsement"]), str(VECTORS / case["jws"]),
+        "--jwk", str(VECTORS / EXPECTED["key"]), "--now", case["now"],
+    ]
+    if case["chain"]:
+        args += ["--chain", str(VECTORS / case["chain"]), "--prefixes", case["prefixes"]]
+    return _appraise(*args)
+
+
+@pytest.mark.parametrize("case", EXPECTED["cases"], ids=[c["case"] for c in EXPECTED["cases"]])
+def test_vector_case(case):
+    result, code = _run_case(case)
+    expect = case["expect"]
+    comp = result["components"][0]
+    assert code == expect["exit"]
+    assert result["verdict"] == expect["verdict"]
+    assert comp["derived_tier"] == expect["derived_tier"]
+    assert comp["derived_tier_name"] == expect["derived_tier_name"]
+    assert comp["tier_dimensions"] == expect["tier_dimensions"]
+    assert comp["dimension_basis"] == expect["dimension_basis"]
+    assert comp["verification_basis"] == expect["verification_basis"]
+    assert [root["status"] for root in comp["runtime_record_roots"]] == expect["root_status"]
+    assert result["rollback"] == "skipped"
+
+
+def test_declared_rigor_never_reads_as_verified():
+    """The finding itself, as a forward anchor: raising only the declared
+    verification_rigor lifts the derived tier and must lift no basis."""
+    by_name = {c["case"]: c for c in EXPECTED["cases"]}
+    low, _ = _run_case(by_name["baseline"])
+    high, _ = _run_case(by_name["rigor_4"])
+    low_comp, high_comp = low["components"][0], high["components"][0]
+    assert (low_comp["derived_tier_name"], high_comp["derived_tier_name"]) == ("L4", "L5")
+    assert high_comp["dimension_basis"] == low_comp["dimension_basis"]
+    assert high_comp["dimension_basis"]["verification_rigor"] == "self_asserted"
+    assert high_comp["verification_basis"] == "self_asserted"
+    assert "formal_proofs" in high["not_checked"]
+
+
+def _vector_leaf(line: bytes) -> bytes:
+    claimed = json.loads(line).get("leaf_sha256")
+    if isinstance(claimed, str) and len(claimed) == 64:
+        return bytes.fromhex(claimed)
+    return hashlib.sha256(b"\x00" + line).digest()
+
+
+def _pair_up(level: list[bytes]) -> bytes:
+    """RFC 6962 root, bottom up: hash neighbours in pairs and carry an odd last
+    node up unchanged. Written from the prose rule in the vectors' README. It
+    shares no code with the tool or with the vectors' generator, which both
+    split top down at the largest power of two."""
+    if len(level) == 1:
+        return level[0]
+    pairs = [
+        hashlib.sha256(b"\x01" + level[i] + level[i + 1]).digest()
+        for i in range(0, len(level) - 1, 2)
+    ]
+    if len(level) % 2:
+        pairs.append(level[-1])
+    return _pair_up(pairs)
+
+
+def _independent_root(chain: Path, rows: int) -> str:
+    lines = chain.read_bytes().split(b"\n")[:-1][:rows]
+    assert len(lines) == rows
+    return _pair_up([_vector_leaf(line) for line in lines]).hex()
+
+
+def test_vector_roots_re_derive_with_an_independent_reader():
+    full, redacted, altered = (
+        VECTORS / name for name in ("chain-full.jsonl", "chain-redacted.jsonl", "chain-altered-leaf.jsonl")
+    )
+    derived = {
+        rows: (_independent_root(full, int(rows)), _independent_root(redacted, int(rows)),
+               _independent_root(altered, int(rows)))
+        for rows in EXPECTED["roots"]
+    }
+    assert {rows: roots[0] for rows, roots in derived.items()} == EXPECTED["roots"]
+    assert {rows: roots[1] for rows, roots in derived.items()} == EXPECTED["roots"]
+    assert all(roots[2] != EXPECTED["roots"][rows] for rows, roots in derived.items())
+
+
+def test_vector_files_match_their_digests_and_generator():
+    listed = dict(
+        reversed(line.split("  ", 1))
+        for line in (VECTORS / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+    )
+    on_disk = {
+        p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in VECTORS.iterdir()
+        if p.is_file() and p.name != "SHA256SUMS" and not p.name.startswith(".")
+    }
+    assert listed == on_disk
+    proc = subprocess.run(
+        [sys.executable, str(VECTORS / "generate.py"), "--check"],
+        capture_output=True, text=True, cwd=str(ROOT), timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr

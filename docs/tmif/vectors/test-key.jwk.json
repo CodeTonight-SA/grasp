@@ -1,0 +1,8 @@
+{
+  "kty": "OKP",
+  "crv": "Ed25519",
+  "x": "h_6BY7BBBf9Y80-55_jOtHPMBJnWR928ztJ8lhxnRAc",
+  "kid": "grasp-tmif-vectors-test-only",
+  "use": "sig",
+  "alg": "EdDSA"
+}

@@ -18,7 +18,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `GRASP_SIGNING_KEY` is unchanged: asking for the symmetric scheme is not a
   fallback. The default was chosen by the operator on 2026-10-18.
 
+### Fixed
+
+- **`tools/grasp-tmif-evaluate` no longer labels a whole component
+  `mechanically_verified` because its record roots replayed** (version 0.2.0).
+  Todd Kirton showed on the IETF RATS list (9 December 2026) that two
+  endorsements differing only in their declared `verification_rigor` both
+  passed, one derived L5, and both read `mechanically_verified`, although
+  nothing had checked a proof. The appraisal now reports `dimension_basis`, one
+  basis per vector dimension: only `refval_reproducibility` can read
+  `mechanically_verified`, and only for a declared deterministic replay whose
+  every named root re-derived in that run. A component's `verification_basis`
+  is the weakest basis among the dimensions its Table 1 tier reads, which the
+  new `tier_dimensions` names. In this version that is always `self_asserted`,
+  because every tier above L0 reads two dimensions the tool cannot check. A
+  failed appraisal reports `not_appraised`. The output also carries
+  `tool_version` and `not_checked`, the list of what the tool never checks. A
+  consumer that read `verification_basis == "mechanically_verified"` now reads
+  `dimension_basis.refval_reproducibility`.
+
 ### Added
+
+- **TMIF record-replay vectors** in `docs/tmif/vectors/` (Apache-2.0): four
+  small synthetic chains, three signed endorsements, eleven cases with their
+  expected results, and the leaf rule in prose, so a reader can be written
+  without GRASP's code. They include a hash-preserving redacted bundle and the
+  declared-rigor case. `generate.py --check` confirms the bytes.
 
 - **Signed support attestations: a caller's machine reading, sealed with the
   receipt.** A citation can carry a `SupportAttestation` (`Citation.support_attestation`):

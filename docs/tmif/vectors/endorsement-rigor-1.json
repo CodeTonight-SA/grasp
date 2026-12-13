@@ -1,0 +1,34 @@
+{
+  "tmif_version": "0.3.0",
+  "system_identifier": "urn:example:system:tmif-record-replay-vectors",
+  "system_version": "1.0.0",
+  "issued_at": "2026-12-12T00:00:00Z",
+  "valid_until": "2027-03-12T00:00:00Z",
+  "sequence_number": 1,
+  "components": [
+    {
+      "component_identifier": "urn:example:component:synthetic-record-chain",
+      "component_version": "chain-full.jsonl @ 5 rows",
+      "component_role": "application-logic",
+      "transparency_vector": {
+        "log_assurance": 2,
+        "artifact_visibility": 3,
+        "disclosure_timing": 3,
+        "refval_reproducibility": 3,
+        "verification_rigor": 1
+      },
+      "reference_measurements": [
+        {
+          "alg": "sha-256",
+          "val": "f34375a02683843694de9c5ea3e725aca345f8cd9ae6df7d451a1794a9d7feb0",
+          "measurement_source": "runtime_record_root"
+        },
+        {
+          "alg": "sha-256",
+          "val": "3f30c3b650e0e853de085541d00f4c2f14c53537cc348bae15d95e246af226f1",
+          "measurement_source": "runtime_record_root"
+        }
+      ]
+    }
+  ]
+}

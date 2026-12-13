@@ -1,0 +1,4 @@
+{"body":"synthetic record zero","kind":"decision","seq":0}
+{"body":"synthetic record one","kind":"belief","seq":1}
+{"body":"synthetic record two, later redacted","kind":"decision","seq":2}
+{"body":"synthetic record four, later redacted","kind":"decision","seq":4}
