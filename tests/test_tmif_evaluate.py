@@ -5,7 +5,8 @@ Verifier (draft-laurie-rats-tmif-00). The tool itself is Apache-2.0 (see its
 own header and the README Licence section); these AGPL-3.0 tests exercise it
 black-box, through ``subprocess``, parsing the single JSON appraisal on
 stdout — no import of the tool's internals, so the test proves exactly what
-a real Evaluator running the published command would see.
+a real Evaluator running the published command would see. The one exception
+is the last test, which imports the tool to sweep every vector.
 
 Every synthetic fixture is signed with a throwaway Ed25519 key generated for
 this module only — never a real GRASP signing key, never ``~/.grasp`` state.
@@ -29,9 +30,13 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import itertools
 import json
+import string
 import subprocess
 import sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 import pytest
@@ -567,8 +572,15 @@ def test_declared_rigor_never_reads_as_verified():
 
 
 def _vector_leaf(line: bytes) -> bytes:
-    claimed = json.loads(line).get("leaf_sha256")
-    if isinstance(claimed, str) and len(claimed) == 64:
+    """The leaf rule as the vectors' README states it: a JSON object row whose
+    ``leaf_sha256`` is 64 hexadecimal characters names its own leaf; any other
+    row is hashed."""
+    try:
+        row = json.loads(line)
+    except ValueError:
+        row = None
+    claimed = row.get("leaf_sha256") if isinstance(row, dict) else None
+    if isinstance(claimed, str) and len(claimed) == 64 and set(claimed) <= set(string.hexdigits):
         return bytes.fromhex(claimed)
     return hashlib.sha256(b"\x00" + line).digest()
 
@@ -609,6 +621,28 @@ def test_vector_roots_re_derive_with_an_independent_reader():
     assert all(roots[2] != EXPECTED["roots"][rows] for rows, roots in derived.items())
 
 
+def test_a_leaf_sha256_that_is_not_hex_is_hashed_as_an_ordinary_row(tmp_path, keypair, jwk_path):
+    """An edge of the leaf rule: a 64-character ``leaf_sha256`` that is not
+    hexadecimal names no leaf, and neither does a row that is not an object.
+    Both are hashed like any other row. The reader above and the tool must
+    agree, or the endorsed root would not match."""
+    key, _ = keypair
+    rows = [json.dumps({"i": 0}), json.dumps({"i": 1, "leaf_sha256": "z" * 64}), "[2]"]
+    chain_path = _write_chain(tmp_path, "chain.jsonl", rows)
+    doc = _base_doc()
+    doc["components"][0]["reference_measurements"] = [
+        {"alg": "sha-256", "val": _independent_root(chain_path, 3), "measurement_source": "runtime_record_root"},
+    ]
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(
+        str(json_path), str(jws_path), "--jwk", str(jwk_path),
+        "--chain", str(chain_path), "--prefixes", "3", "--now", NOW,
+    )
+    assert code == 0
+    assert [root["status"] for root in result["components"][0]["runtime_record_roots"]] == ["matched"]
+
+
 def test_vector_files_match_their_digests_and_generator():
     listed = dict(
         reversed(line.split("  ", 1))
@@ -625,3 +659,47 @@ def test_vector_files_match_their_digests_and_generator():
         capture_output=True, text=True, cwd=str(ROOT), timeout=60,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+# ---------------------------------------------------------------------------
+# 21. White box: the dimensions of a tier against the tier function, on every
+#     vector
+# ---------------------------------------------------------------------------
+#
+# The one test here that imports the tool. ``tier_dimensions`` mirrors the
+# predicates of ``derive_tier`` by hand, and a mirror kept by hand drifts. The
+# sweep ties the two together over all 1,200 range-valid vectors (an AGORA
+# review of GRASP#44 asked for it).
+
+def _load_tool():
+    loader = SourceFileLoader("grasp_tmif_evaluate", str(TOOL))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def _mirror_faults(tool, vector: dict) -> list[tuple]:
+    """A dimension that the tier reads must matter: with its value at 0 the
+    tier is lower. A dimension that the tier does not read must not matter:
+    no value of it gives a lower tier."""
+    tier = tool.derive_tier(vector)
+    reads = tool.tier_dimensions(vector, tier)
+    at_zero = {dim: tool.derive_tier({**vector, dim: 0}) for dim in tool.VECTOR_MAX}
+    lowest = {
+        dim: min(tool.derive_tier({**vector, dim: value}) for value in range(top + 1))
+        for dim, top in tool.VECTOR_MAX.items()
+    }
+    read_but_idle = [dim for dim in reads if at_zero[dim] >= tier]
+    unread_but_live = [dim for dim in tool.VECTOR_MAX if dim not in reads and lowest[dim] < tier]
+    if read_but_idle or unread_but_live:
+        return [(tuple(vector.values()), read_but_idle, unread_but_live)]
+    return []
+
+
+def test_tier_dimensions_agree_with_the_tier_function_on_every_vector():
+    tool = _load_tool()
+    ranges = [range(top + 1) for top in tool.VECTOR_MAX.values()]
+    vectors = [dict(zip(tool.VECTOR_MAX, values)) for values in itertools.product(*ranges)]
+    faults = list(itertools.chain.from_iterable(_mirror_faults(tool, vector) for vector in vectors))
+    assert len(vectors) == 1200
+    assert faults == []

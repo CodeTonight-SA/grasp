@@ -82,8 +82,9 @@ VECTOR_MAX = {
     "verification_rigor": 4,
 }
 TIER_NAMES = ["L0", "L1a", "L1b", "L2", "L3", "L4", "L5"]
-TOOL_VERSION = "0.2.0"
+TOOL_VERSION = "0.2.0"  # this tool's own number, separate from the package version
 DIMENSIONS = tuple(VECTOR_MAX)
+DETERMINISTIC_REPLAY = 3  # the refval_reproducibility code for deterministic_replay (Figure 2)
 SELF_ASSERTED = "self_asserted"
 MECHANICALLY_VERIFIED = "mechanically_verified"
 NOT_APPRAISED = "not_appraised"
@@ -388,14 +389,14 @@ def tier_dimensions(vector: dict, tier: int) -> tuple[str, ...]:
     read for this vector, in vector order. It mirrors ``derive_tier``. L0 is
     what is left when no predicate holds, so it reads none. ``vector`` must
     already be range-valid."""
-    if tier == 0:
+    if tier == 0:  # L0
         return ()
-    dims = ["log_assurance", "artifact_visibility"]
-    if tier >= 4:
+    dims = ["log_assurance", "artifact_visibility"]  # L1a and every tier above it
+    if tier >= 4:  # L3, L4, L5
         dims.append("disclosure_timing")
-    if tier >= 5:
+    if tier >= 5:  # L4, L5
         dims.append("refval_reproducibility")
-    if tier == 6 or (tier == 3 and vector["artifact_visibility"] == 2):
+    if tier == 6 or (tier == 3 and vector["artifact_visibility"] == 2):  # L5, or L2 by its rigor branch
         dims.append("verification_rigor")
     return tuple(dims)
 
@@ -405,13 +406,16 @@ def dimension_basis(vector: dict, replayed: bool) -> dict[str, str]:
     here, and only for a declared deterministic_replay (3) whose every named
     root re-derived in this run. Nothing this tool checks bears on the rest."""
     basis = {dim: SELF_ASSERTED for dim in DIMENSIONS}
-    if replayed and vector.get("refval_reproducibility") == 3:
+    if replayed and vector.get("refval_reproducibility") == DETERMINISTIC_REPLAY:
         basis["refval_reproducibility"] = MECHANICALLY_VERIFIED
     return basis
 
 
 def weakest_basis(bases: list[str]) -> str:
-    """A set of claims is only as well founded as its least founded member."""
+    """A set of claims is only as well founded as its least founded member. An
+    empty set demonstrates nothing, so L0, which reads no dimension, is
+    self_asserted too. Any value other than mechanically_verified counts as
+    the weaker one."""
     if bases and all(b == MECHANICALLY_VERIFIED for b in bases):
         return MECHANICALLY_VERIFIED
     return SELF_ASSERTED

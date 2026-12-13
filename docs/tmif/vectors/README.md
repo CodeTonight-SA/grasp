@@ -71,7 +71,7 @@ it outside these tests.
 `expected.json` gives, for each case: the endorsement, the JWS, the chain (or
 none), the row counts `3,5`, the clock (`now`), and the result.
 
-| Case | Verdict | Tier | Root status | `refval_reproducibility` | Component basis |
+| Case | Verdict | Tier | Root status | Basis of `refval_reproducibility` | Component basis |
 |---|---|---|---|---|---|
 | `baseline` | pass | L4 | matched, matched | mechanically_verified | self_asserted |
 | `rigor_4` | pass | L5 | matched, matched | mechanically_verified | self_asserted |
@@ -99,7 +99,8 @@ its text:
   `log_assurance`, `artifact_visibility`, `disclosure_timing` and
   `refval_reproducibility`. The L5 cases also read `verification_rigor`. The
   tool can check one of those, so no case reads `mechanically_verified` as a
-  whole. A failed appraisal reports `not_appraised`.
+  whole. L0 reads no dimension. It demonstrates nothing, so it reads
+  `self_asserted` too. A failed appraisal reports `not_appraised`.
 
 A Verifier with other rules can still use the chains, the roots and the
 signed endorsements.
@@ -117,7 +118,9 @@ python3 tools/grasp-tmif-evaluate \
 
 Check the digests with `shasum -a 256 -c SHA256SUMS` in this folder.
 `python3 docs/tmif/vectors/generate.py --check` confirms that the generator
-still writes the same bytes.
+still writes the same bytes. `SHA256SUMS` also covers this README and the
+generator, so run `generate.py` again after any edit in this folder. The other
+files come out with the same bytes.
 
 ## If you find a fault
 

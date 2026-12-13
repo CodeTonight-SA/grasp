@@ -21,8 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`tools/grasp-tmif-evaluate` no longer labels a whole component
-  `mechanically_verified` because its record roots replayed** (version 0.2.0).
-  Todd Kirton showed on the IETF RATS list (9 December 2026) that two
+  `mechanically_verified` because its record roots replayed.** The tool now
+  carries its own `tool_version`, 0.2.0, which is separate from the package
+  version. Todd Kirton showed on the IETF RATS list (9 December 2026) that two
   endorsements differing only in their declared `verification_rigor` both
   passed, one derived L5, and both read `mechanically_verified`, although
   nothing had checked a proof. The appraisal now reports `dimension_basis`, one

@@ -192,8 +192,9 @@ Claimant's decision chain the derived tier is L4, which reads `log_assurance`,
 replay verifies one of those four, so the component reads `self_asserted`.
 Every tier above L0 reads `log_assurance` and `artifact_visibility`, and the
 Evaluator checks neither. So in this version no component as a whole can read
-`mechanically_verified`. The Claimant states that
-its roots are anchored in Bitcoin with OpenTimestamps, and
+`mechanically_verified`. L0 reads no dimension, demonstrates nothing, and
+reads `self_asserted` too. The Claimant states that its roots are anchored in
+Bitcoin with OpenTimestamps, and
 [`tmif/anchor/`](tmif/anchor/README.md) holds the proof and a checker for the
 501-row root. That check is a separate step, and it is not part of this tool.
 When an appraisal fails, every basis reads `not_appraised`.
