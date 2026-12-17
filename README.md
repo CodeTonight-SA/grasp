@@ -22,16 +22,16 @@ GRASP is the **open proof layer** of a wider stack. The position is open-core:
 
 | Piece | What it is | Licence |
 |---|---|---|
-| **GRASP** (this repo) | The proof layer — the reference implementation of cryptographic causation (signed decision chain, signed memory chain, deterministic citation floor). | **AGPL-3.0-only** -- open; two stand-alone tools are **Apache-2.0**: the receipt verifier `tools/grasp-verify-receipt` and the TMIF endorsement evaluator `tools/grasp-tmif-evaluate` |
+| **GRASP** (this repo) | The proof layer — the reference implementation of cryptographic causation (signed decision chain, signed memory chain, deterministic citation floor). | **AGPL-3.0-only** -- open; three stand-alone tools are **Apache-2.0**: the receipt verifier `tools/grasp-verify-receipt`, the TMIF endorsement evaluator `tools/grasp-tmif-evaluate` and the AMEP verdict check `tools/grasp-amep-verdict-check` |
 | **HAPPI** | The open protocol the stack speaks — a specification, not a black box. GRASP's `cite.verify` is pinned byte-compatible to the HAPPI `cite.verify` verb (happi/1.3). | **Apache-2.0** -- open standard ([happi.md](https://happi.md)), with its SDKs and conformance suite |
 | **GRIP + HAL** | The reasoning + provenance engine (GRIP) and the LLM-agnostic multi-provider substrate (HAL). Not required to produce *or* verify a GRASP record. | **AGPL-3.0** -- open ([GRIP](https://github.com/grip-platform/GRIP), [HAL](https://github.com/grip-platform/HAL)) |
 
 The load-bearing consequence for anyone relying on a record: **GRASP records are
 produced and re-verified by this open package alone** — no GRIP runtime, no HAL,
 no network, no account (see *Verify a receipt* below). The engine is licensed;
-the tools that let a skeptic check its work are not: `tools/grasp-verify-receipt`
-and `tools/grasp-tmif-evaluate` are both Apache-2.0, so anyone may embed either
-in any product. Deeds, not words.
+the tools that let a skeptic check its work are not: `tools/grasp-verify-receipt`,
+`tools/grasp-tmif-evaluate` and `tools/grasp-amep-verdict-check` are all
+Apache-2.0, so anyone may embed any of them in any product. Deeds, not words.
 
 ## What is in the box
 
@@ -525,9 +525,10 @@ stand-alone check `tools/grasp-amep-verdict-check` (Apache-2.0).
 
 ## Licence
 
-GRASP is **AGPL-3.0-only** (see `LICENSE`), with two exceptions: the
-stand-alone receipt verifier, `tools/grasp-verify-receipt`, and the stand-alone
-TMIF endorsement evaluator, `tools/grasp-tmif-evaluate`, are both
+GRASP is **AGPL-3.0-only** (see `LICENSE`), with three exceptions: the
+stand-alone receipt verifier, `tools/grasp-verify-receipt`, the stand-alone
+TMIF endorsement evaluator, `tools/grasp-tmif-evaluate`, and the stand-alone
+AMEP verdict check, `tools/grasp-amep-verdict-check`, are all
 **Apache-2.0** (see `LICENSES/Apache-2.0.txt`). The TMIF test vectors in
 `docs/tmif/vectors/` are Apache-2.0 too, so anyone may copy them into a test
 suite.
