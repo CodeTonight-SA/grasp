@@ -18,16 +18,15 @@ TMIF now comes as two orthogonal IETF Internet-Drafts, split along the RATS
 
 Both replace the earlier `draft-laurie-tmif-02` (now Replaced in the
 Datatracker), which used a single self-asserted transparency level from 1 to 5.
-This re-issue follows the standalone `tmif-endorsement` structure of
-`draft-laurie-rats-tmif-00` §4.2 / §4.2.1.
 
 The RATS draft is now at revision 01,
 [`draft-laurie-rats-tmif-01`](https://www.ietf.org/archive/id/draft-laurie-rats-tmif-01.txt),
-dated 15 December 2026 and expiring 18 June 2027. The Evaluator follows
-revision 01 from version 0.3.0. The signed Claimant here is still sequence 4,
-written for revision 00; an unsigned draft of sequence 5 for revision 01 is
-in [`tmif/drafts/`](tmif/drafts/grasp-tmif-claimant-seq5.draft.json) (see
-below).
+dated 15 December 2026 and expiring 18 June 2027, as its header states. The
+signed Claimant here is **sequence 5**, written for revision 01: a standalone
+`tmif-endorsement` of §4.3 and §4.3.1, issued on 2026-12-17 and valid until
+2027-03-17. Sequence 4, written for revision 00, is kept in
+[`tmif/superseded/`](tmif/superseded/grasp-tmif-claimant-seq4.json). The
+Evaluator follows revision 01 from version 0.3.0.
 
 ## Engine, not format
 
@@ -39,16 +38,16 @@ directory publishes GRASP's claims **as** a TMIF Claimant document, so a
 TMIF Evaluator can consume them without reading our docs.
 
 Earlier issues of this document self-asserted one transparency level per
-claim, 1 to 5. `draft-laurie-rats-tmif-00` §3 replaces that single scalar
+claim, 1 to 5. `draft-laurie-rats-tmif-01` §3 replaces that single scalar
 with a **5-dimension transparency vector** per component —
 `log_assurance`, `artifact_visibility`, `disclosure_timing`,
 `refval_reproducibility` and `verification_rigor` (§3.1) — plus an optional
-*derived tier* that a Verifier MAY compute once every predicate for that
-tier holds (§3.2, Table 1). The vector is normative; the tier is a
-convenience a Verifier derives, not something a Claimant is required to
-assert.
+*derived tier* and *record-replay tier* that a Verifier MAY compute once
+every predicate for that tier holds (§3.2, Tables 1 and 2). The vector is
+normative; a tier is a convenience a Verifier derives, not something a
+Claimant is required to assert.
 
-**This re-issue claims no derived tier**, for two separate reasons:
+**Sequence 4 claimed no derived tier**, for two separate reasons:
 
 1. Under GRASP's own exogenous-anchor rule, a level is only worth what a
    third party can re-derive. GRASP under-claims by policy rather than
@@ -61,26 +60,29 @@ assert.
    checked only by hash, not read. Whether a Verifier may still treat that
    component's `artifact_visibility` as `public_binary` for a tier
    computation is exactly the open question V>> raised with the authors on
-   2026-12-02. Until the authors or a Verifier settle it,
-   this document states the five raw dimension values per component (see
-   [`tmif/grasp-tmif-claimant.json`](tmif/grasp-tmif-claimant.json)) and
-   leaves any tiering to the Verifier.
+   2026-12-02. Until the authors or a Verifier settled it, sequence 4
+   stated the five raw dimension values per component (see
+   [`tmif/superseded/grasp-tmif-claimant-seq4.json`](tmif/superseded/grasp-tmif-claimant-seq4.json))
+   and left any tiering to the Verifier.
 
 Revision 01 answers the second point. Its §3.1.1 says that a bundle whose
 redacted rows keep the leaf hash of the original row satisfies
 `deterministic_replay` and `public_binary` with respect to chain integrity
 and root re-derivation, and that the Endorser MUST then set
-`record_bundle_redacted` to true. The sequence-5 draft does that.
+`record_bundle_redacted` to true. Sequence 5 does that, and it states the
+two tiers that the Evaluator derives from its vectors. A stated tier is
+still a declaration: §3.3 says a Verifier MUST NOT treat it as verified on
+the strength of the signature alone.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| [`tmif/grasp-tmif-claimant.json`](tmif/grasp-tmif-claimant.json) | The TMIF document (standalone `tmif-endorsement`, schema per `draft-laurie-rats-tmif-00` §4.2/§4.2.1; carries `issued_at`, `valid_until`, `endorsement_id`, `supersedes` and `sequence_number`) |
+| [`tmif/grasp-tmif-claimant.json`](tmif/grasp-tmif-claimant.json) | The TMIF document, sequence 5 (standalone `tmif-endorsement`, schema per `draft-laurie-rats-tmif-01` §4.3/§4.3.1; carries `issued_at` 2026-12-17T01:27:50Z, `valid_until` 2027-03-17T01:27:50Z, `endorsement_id`, `supersedes` and `sequence_number`) |
 | [`tmif/grasp-tmif-claimant.jws`](tmif/grasp-tmif-claimant.jws) | The same bytes, signed — RFC 7515 compact JWS, alg `EdDSA` (Ed25519, RFC 8037) |
 | [`tmif/claimant-public-key.jwk.json`](tmif/claimant-public-key.jwk.json) | The verifying key (JWK), `kid: grasp-tmif-claimant-2026` |
 | [`tmif/anchor/`](tmif/anchor/README.md) | The replay bundle behind the anchor claim: manifest, upgraded OpenTimestamps proof (Bitcoin blocks 956991 and 956992), the 501 leaf hashes, and a standard-library `verify.py` |
-| [`tmif/drafts/grasp-tmif-claimant-seq5.draft.json`](tmif/drafts/grasp-tmif-claimant-seq5.draft.json) | An unsigned draft of sequence 5 for revision 01. It is not valid until it is signed: `issued_at` and `valid_until` read `SET-AT-SIGNING` |
+| [`tmif/superseded/`](tmif/superseded/grasp-tmif-claimant-seq4.json) | Sequence 4, written for revision 00 and superseded by sequence 5: its JSON and JWS, byte for byte as published (valid until 2027-03-02) |
 
 ## Verify the signature and the payload (no trust in us needed for that step)
 
@@ -108,7 +110,7 @@ print("signature OK:", payload["system_identifier"])
 A forged or altered document fails the `verify` call; a `.jws` whose
 payload drifts from the published `.json` fails the assert.
 
-`draft-laurie-rats-tmif-00` §6.1.1 is explicit that co-hosting a signed
+`draft-laurie-rats-tmif-01` §6.1.1, like revision 00, is explicit that co-hosting a signed
 Endorsement and its verifying key is not enough on its own: *"co-hosting a
 verifying public key alongside a signed TMIF Endorsement in the same source
 repository or origin is insufficient to establish an independent Root of
@@ -160,12 +162,24 @@ python3 tools/grasp-tmif-evaluate \
   docs/tmif/grasp-tmif-claimant.jws \
   --jwks https://codetonight.co.za/.well-known/jwks.json \
   --chain https://raw.githubusercontent.com/CodeTonight-SA/grip-decision-chain/main/idr-public.jsonl \
+  --prefixes 501,3996
+```
+
+To check the superseded sequence 4, add the switch. It was issued against
+revision 00, so the Evaluator rejects its forms without it:
+
+```bash
+python3 tools/grasp-tmif-evaluate \
+  docs/tmif/superseded/grasp-tmif-claimant-seq4.json \
+  docs/tmif/superseded/grasp-tmif-claimant-seq4.jws \
+  --jwks https://codetonight.co.za/.well-known/jwks.json \
+  --chain https://raw.githubusercontent.com/CodeTonight-SA/grip-decision-chain/main/idr-public.jsonl \
   --prefixes 501,3996 \
   --accept-revision-00-forms
 ```
 
-Sequence 4 was issued against revision 00, so it needs
-`--accept-revision-00-forms`, and sequence 5, once signed, replaces it.
+Add `--previous docs/tmif/superseded/grasp-tmif-claimant-seq4.jws` to the
+first command to check that sequence 5 supersedes sequence 4.
 
 `--jwks` fetches the out-of-band key set described above instead of trusting
 the JWK committed beside the signature in this repository. `--chain`
@@ -179,7 +193,7 @@ signature without any network call at all.
 Exit 0 means every check passed; exit 1 prints the same JSON appraisal with a
 `reasons` list naming what failed; exit 2 means an input could not even be
 loaded (a bad path, an unreachable URL), which is a usage problem, not a
-finding about the document. This Claimant expires `2027-03-02` — pass
+finding about the document. This Claimant expires `2027-03-17` — pass
 `--now <RFC3339>` to check it against a different clock, or expect the
 freshness check to fail after that date until a refreshed `.jws` is
 published.
@@ -211,7 +225,7 @@ fails, with a reason that cites the section:
   defined role in any other casing or spelling, such as `application-logic`.
 
 One switch, `--accept-revision-00-forms`, reads exactly the two revision 00
-forms that sequence 4 uses: a text `alg` with a hex `val`, and a role
+forms that the superseded sequence 4 uses: a text `alg` with a hex `val`, and a role
 spelled as a hyphenated label. The tiers stay those of revision 01. With the
 switch the output sets `revision_00_forms_accepted` to true, and a note says
 that a Verifier following revision 01 rejects the document. Any other
@@ -271,17 +285,16 @@ Bitcoin with OpenTimestamps, and [`tmif/anchor/`](tmif/anchor/README.md) holds
 the proof and a checker for the 501-row root. That check is a separate step,
 and it is not part of this tool.
 
-### The sequence-5 draft
+### What sequence 5 changed
 
-[`tmif/drafts/grasp-tmif-claimant-seq5.draft.json`](tmif/drafts/grasp-tmif-claimant-seq5.draft.json)
-is the payload that sequence 5 would sign. It is **not valid until it is
-signed**: `issued_at` and `valid_until` read `SET-AT-SIGNING`. It writes every
-digest in revision 01's form (§4.3.1), spells the role `application_logic`
-(§4.2.2), declares `record_bundle_redacted` for the decision chain (§3.1.1),
-and names in `supersedes` the SHA-256 of the sequence-4 `.jws` as committed,
-the same rule sequence 4 followed for its predecessor (§4.3.1). It also
-declares `total_tcb_node_count` and both tiers per component, as the
-Evaluator derives them. The signed sequence-4 files are unchanged.
+Sequence 5 keeps sequence 4's components, vectors, roots and claims. It
+writes every digest in revision 01's form (§4.3.1), spells the role
+`application_logic` (§4.2.2), and declares `record_bundle_redacted` for the
+decision chain (§3.1.1). Its `supersedes` names the SHA-256 of the
+sequence-4 `.jws`, the rule sequence 4 followed for its predecessor
+(§4.3.1). It adds `total_tcb_node_count` (3) and, per component, the
+`derived_tier` and `record_replay_tier` that the Evaluator derives. It has a
+new `endorsement_id`.
 
 The first release of the Evaluator (commit 653b391) set one basis for the
 whole component from the replay alone. Todd Kirton ran it on two synthetic
@@ -302,7 +315,7 @@ still lifts no basis.
 This positioning is wrong — and this document gets re-examined — if TMIF
 (or a successor) begins producing tamper-evident agent-runtime records
 itself: that would make it a competing engine, not a declaration format.
-The claimant document expires `2027-03-02`; both revision-00 drafts expire
-3 June 2027, and revision 01 of the RATS draft expires 18 June 2027. Stale declarations are worse than none — if you are
+The Claimant, sequence 5, expires `2027-03-17`; revision 01 of both drafts
+expires 18 June 2027, as the header of each states. Stale declarations are worse than none — if you are
 reading this after expiry and no refreshed `.jws` exists, treat the
 declaration (not the engine) as lapsed.

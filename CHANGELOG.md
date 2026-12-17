@@ -23,12 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `record_replay_tier` follows Table 2 (§3.2), so the public decision chain
   now reads L2 and record-replay tier 2 where it read L4. By default it
   fails revision 00 forms: a text `alg` with a hex `val` (§4.3, §4.3.1) and a
-  role in another spelling such as `application-logic` (§5.2). The signed
+  role in another spelling such as `application-logic` (§5.2). The
   sequence-4 Claimant uses both, so it passes only with the new switch
   `--accept-revision-00-forms`, which says so in the output. `dimension_basis` is
   renamed `verification_basis_by_dimension` (§4.4), and `verification_basis`
-  now covers the dimensions of both tiers (§3.3). An unsigned draft of the
-  sequence-5 Claimant is in `docs/tmif/drafts/`.
+  now covers the dimensions of both tiers (§3.3).
+
+- **Sequence 5 of the TMIF Claimant is signed and replaces sequence 4.** It is
+  written for revision 01 (issued 2026-12-17, valid until 2027-03-17) and
+  passes the Evaluator with no switch. Sequence 4 is kept, byte for byte, in
+  `docs/tmif/superseded/`.
 
 ### Fixed
 
