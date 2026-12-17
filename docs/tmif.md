@@ -19,10 +19,10 @@ TMIF now comes as two orthogonal IETF Internet-Drafts, split along the RATS
 Both replace the earlier `draft-laurie-tmif-02` (now Replaced in the
 Datatracker), which used a single self-asserted transparency level from 1 to 5.
 
-The RATS draft is now at revision 01,
-[`draft-laurie-rats-tmif-01`](https://www.ietf.org/archive/id/draft-laurie-rats-tmif-01.txt),
-dated 15 December 2026 and expiring 18 June 2027, as its header states. The
-signed Claimant here is **sequence 5**, written for revision 01: a standalone
+Both drafts are now at revision 01, dated 15 December 2026 and expiring
+18 June 2027, as the header of each states. The RATS draft is
+[`draft-laurie-rats-tmif-01`](https://www.ietf.org/archive/id/draft-laurie-rats-tmif-01.txt).
+The signed Claimant here is **sequence 5**, written for that revision: a standalone
 `tmif-endorsement` of §4.3 and §4.3.1, issued on 2026-12-17 and valid until
 2027-03-17. Sequence 4, written for revision 00, is kept in
 [`tmif/superseded/`](tmif/superseded/grasp-tmif-claimant-seq4.json). The
@@ -130,9 +130,11 @@ RFC 7638 JWK thumbprint, `JCFPsokLQlGwrvkymyA4X8ZGzRTngLqqBV9y-opAD0w`. The
 binding is only as strong as control of the codetonight.co.za domain and of
 the CodeTonight-SA GitHub organisation, which holds both repositories: it
 protects against a compromise of this repository, not of the organisation.
-The other three mechanisms §6.1.1 names, a DNSSEC-signed DANE record,
-registration with a SCITT Transparency Service and an Independent Evaluator
-countersignature, are not in place.
+The first mechanism also allows a DNSSEC-signed DANE record, and that is
+not in place. Neither are the other three mechanisms §6.1.1 names:
+registration of the key with a SCITT Transparency Service, a self-certifying
+or decentralised key identifier, and an Independent Evaluator
+countersignature.
 
 The claims inside point at artifacts you can check the same way — the public
 verifier at [grasp.codetonight.co.za/try](https://grasp.codetonight.co.za/try),
@@ -183,12 +185,13 @@ first command to check that sequence 5 supersedes sequence 4.
 
 `--jwks` fetches the out-of-band key set described above instead of trusting
 the JWK committed beside the signature in this repository. `--chain`
-recomputes the two `runtime_record_root` claims (§3.3) from the public
+recomputes the two `runtime_record_root` claims (§4.3) from the public
 `idr-public.jsonl` at the row counts those claims name — including the leaf
 rule for the 52 redacted rows (`leaf_sha256`) — so a tampered or truncated
-chain fails that check loudly rather than passing silently. Pass
-`--jwk tmif/claimant-public-key.jwk.json` instead of `--jwks` to verify the
-signature without any network call at all.
+chain fails that check loudly rather than passing silently. §3.3 names this
+re-derivation as the check for `refval_reproducibility`. Pass
+`--jwk docs/tmif/claimant-public-key.jwk.json` instead of `--jwks` to verify
+the signature without any network call at all.
 
 Exit 0 means every check passed; exit 1 prints the same JSON appraisal with a
 `reasons` list naming what failed; exit 2 means an input could not even be
@@ -256,11 +259,25 @@ dimension that its tier and its record-replay tier read, as §3.3 requires.
 through from the component's vector (§3.1.1). When an appraisal fails, every
 basis reads `not_appraised` (§3.3).
 
+The first release of the Evaluator (commit 653b391) set one basis for the
+whole component from the replay alone. Todd Kirton ran it on two synthetic
+endorsements that differed
+only in their declared `verification_rigor`. He reported on the RATS list on
+9 December 2026 that both passed, that one derived L5, and that both read
+`mechanically_verified` although nothing had checked a proof
+([his message](https://mailarchive.ietf.org/arch/msg/rats/2DbKdVB_uEQjiNFr_LOxRjHzzcw/)).
+He was right. His nine cases are now tests. They are published as vectors in
+[`tmif/vectors/`](tmif/vectors/README.md), with a redacted bundle and a chain
+that lost a row, beside the leaf rule in prose, so that a reader can be
+written without this code. Under revision 01 his declared-rigor case lifts
+the record-replay tier from 2 to 3 instead of the tier from L4 to L5, and it
+still lifts no basis.
+
 ### How the decision chain reads under revision 01
 
-The decision chain declares the vector (2, 3, 3, 3, 1): a witnessed log, a
-public bundle, publication before reliance, deterministic replay, and
-dynamic testing.
+The decision chain declares the vector (2, 3, 3, 3, 1). In the names of §3.1
+that is `witnessed_log`, `public_binary`, `pre_deployment`,
+`deterministic_replay` and `dynamic_testing`.
 
 - **Table 1 gives L2** (code 3). L1b holds and the bundle is public, but L3
   needs `public_source`, which is 4, and the chain declares 3 (§3.2, Table 1).
@@ -295,20 +312,6 @@ sequence-4 `.jws`, the rule sequence 4 followed for its predecessor
 (§4.3.1). It adds `total_tcb_node_count` (3) and, per component, the
 `derived_tier` and `record_replay_tier` that the Evaluator derives. It has a
 new `endorsement_id`.
-
-The first release of the Evaluator (commit 653b391) set one basis for the
-whole component from the replay alone. Todd Kirton ran it on two synthetic
-endorsements that differed
-only in their declared `verification_rigor`. He reported on the RATS list on
-9 December 2026 that both passed, that one derived L5, and that both read
-`mechanically_verified` although nothing had checked a proof
-([his message](https://mailarchive.ietf.org/arch/msg/rats/2DbKdVB_uEQjiNFr_LOxRjHzzcw/)).
-He was right. His nine cases are now tests. They are published as vectors in
-[`tmif/vectors/`](tmif/vectors/README.md), with a redacted bundle and a chain
-that lost a row, beside the leaf rule in prose, so that a reader can be
-written without this code. Under revision 01 his declared-rigor case lifts
-the record-replay tier from 2 to 3 instead of the tier from L4 to L5, and it
-still lifts no basis.
 
 ## Falsifier
 
