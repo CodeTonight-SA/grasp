@@ -2,22 +2,21 @@
   "tmif_version": "0.3.0",
   "system_identifier": "urn:codetonight:system:grasp-cryptographic-causation",
   "system_version": "1.0.0",
-  "issued_at": "SET-AT-SIGNING",
-  "valid_until": "SET-AT-SIGNING",
-  "total_tcb_node_count": 3,
-  "endorsement_id": "urn:uuid:c407e36b-b7ae-4be6-8327-101c34478988",
+  "issued_at": "2026-12-02T23:22:38Z",
+  "valid_until": "2027-03-02T23:22:38Z",
+  "endorsement_id": "urn:uuid:e0248752-96f9-4b4b-b211-af0b85271c43",
   "supersedes": [
     {
-      "alg": -16,
-      "val": "_MnznmjK5Sl2VhIePm8-Px9-cG56hlNws8cV4J8Etk0"
+      "alg": "sha-256",
+      "val": "c9046efba567872fa7eff264e860d7a284d1c70d88404159104edd98065d0c19"
     }
   ],
-  "sequence_number": 5,
+  "sequence_number": 4,
   "components": [
     {
       "component_identifier": "urn:codetonight:component:grasp-engine",
       "component_version": "1.0.0",
-      "component_role": "application_logic",
+      "component_role": "application-logic",
       "transparency_vector": {
         "log_assurance": 0,
         "artifact_visibility": 4,
@@ -25,8 +24,6 @@
         "refval_reproducibility": 0,
         "verification_rigor": 1
       },
-      "derived_tier": 0,
-      "record_replay_tier": 0,
       "claims": [
         {
           "threat_id": "urn:codetonight:threat:tampering:post-hoc-record-alteration",
@@ -53,7 +50,7 @@
     {
       "component_identifier": "urn:codetonight:component:grasp-verifier",
       "component_version": "1.0.0",
-      "component_role": "application_logic",
+      "component_role": "application-logic",
       "transparency_vector": {
         "log_assurance": 0,
         "artifact_visibility": 4,
@@ -61,8 +58,6 @@
         "refval_reproducibility": 0,
         "verification_rigor": 1
       },
-      "derived_tier": 0,
-      "record_replay_tier": 0,
       "claims": [
         {
           "threat_id": "urn:codetonight:threat:elevation-of-privilege:self-adjudication",
@@ -79,16 +74,16 @@
     {
       "component_identifier": "urn:codetonight:component:grip-public-decision-chain",
       "component_version": "idr-public.jsonl @ 3996 rows (chain head 14757966e0, measured 2026-12-02)",
-      "component_role": "application_logic",
+      "component_role": "application-logic",
       "reference_measurements": [
         {
-          "alg": -16,
-          "val": "C7oHkr-fccqoFdDELa8n9FuvB--XSVI75mbxA6fxvLQ",
+          "alg": "sha-256",
+          "val": "0bba0792bf9f71caa815d0c42daf27f45baf07ef9749523be666f103a7f1bcb4",
           "measurement_source": "runtime_record_root"
         },
         {
-          "alg": -16,
-          "val": "aytmkupgsk9rfaRqekAxRQD2HSmagVxCjXtNH_1dYBQ",
+          "alg": "sha-256",
+          "val": "6b2b6692ea60b24f6b7da46a7a40314500f61d299a815c428d7b4d1ffd5d6014",
           "measurement_source": "runtime_record_root"
         }
       ],
@@ -97,11 +92,8 @@
         "artifact_visibility": 3,
         "disclosure_timing": 3,
         "refval_reproducibility": 3,
-        "verification_rigor": 1,
-        "record_bundle_redacted": true
+        "verification_rigor": 1
       },
-      "derived_tier": 3,
-      "record_replay_tier": 2,
       "claims": [
         {
           "threat_id": "urn:codetonight:threat:repudiation:storage-custodian-rewrite",

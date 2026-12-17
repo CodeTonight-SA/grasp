@@ -15,10 +15,10 @@ The chain-replay fixtures cross-check their expected Merkle root against
 ``test_merkle.py``) rather than against this tool's own tree-reduction code,
 so a bug shared between the two implementations would still be caught.
 
-No network: the published-Claimant test reads ``docs/tmif/`` from disk, and
-every other test builds its own local fixtures. ``--now`` is pinned in every
-case so nothing here breaks on 2027-03-02, when the published Claimant
-expires.
+No network: the published-Claimant tests read ``docs/tmif/`` from disk, the
+live sequence 5 and the superseded sequence 4, and every other test builds
+its own local fixtures. ``--now`` is pinned in every case so nothing here
+breaks when sequence 4 expires (2027-03-02) or sequence 5 does (2027-03-17).
 
 The tool itself always requires the optional ``cryptography`` package — a
 JWS/EdDSA verifier has no hermetic fallback the way GRASP's own HMAC-SHA256
@@ -48,8 +48,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOL = ROOT / "tools" / "grasp-tmif-evaluate"
-REAL_JSON = ROOT / "docs" / "tmif" / "grasp-tmif-claimant.json"
-REAL_JWS = ROOT / "docs" / "tmif" / "grasp-tmif-claimant.jws"
+# The live Claimant is sequence 5, written for revision 01. Sequence 4,
+# written for revision 00, is kept in docs/tmif/superseded/.
+LIVE_JSON = ROOT / "docs" / "tmif" / "grasp-tmif-claimant.json"
+LIVE_JWS = ROOT / "docs" / "tmif" / "grasp-tmif-claimant.jws"
+REAL_JSON = ROOT / "docs" / "tmif" / "superseded" / "grasp-tmif-claimant-seq4.json"
+REAL_JWS = ROOT / "docs" / "tmif" / "superseded" / "grasp-tmif-claimant-seq4.jws"
 REAL_JWK = ROOT / "docs" / "tmif" / "claimant-public-key.jwk.json"
 
 KID = "test-key-2026"
@@ -94,7 +98,6 @@ def _b64url_decode(text: str) -> bytes:
 # which revision 00 allowed and which needs the switch below.
 COSE, TEXT_HEX = "cose_int_base64url", "text_name_hex"
 ACCEPT = "--accept-revision-00-forms"
-DRAFT_SEQ5 = ROOT / "docs" / "tmif" / "drafts" / "grasp-tmif-claimant-seq5.draft.json"
 
 
 def _digest_entry(raw: bytes, form: str, **extra: str) -> dict:
@@ -186,9 +189,10 @@ def _base_doc(**overrides) -> dict:
 # ---------------------------------------------------------------------------
 
 def test_published_claimant_passes():
-    """The real docs/tmif/ Claimant verifies end to end with the revision 00
-    switch, because sequence 4 was issued against revision 00. --now is
-    pinned inside its validity window so this never breaks on 2027-03-02."""
+    """The superseded sequence 4 verifies end to end with the revision 00
+    switch, because it was issued against revision 00. --now is pinned
+    inside its validity window so this never breaks on 2027-03-02, when
+    sequence 4 expires."""
     result, code = _appraise(
         str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
     )
@@ -267,25 +271,39 @@ def test_published_claimant_fails_by_default_with_both_reasons():
     assert {c["verification_basis"] for c in result["components"]} == {"not_appraised"}
 
 
-def test_sequence_5_draft_passes_by_default(tmp_path, keypair, jwk_path):
-    """The committed sequence-5 draft, signed here with the test key and
-    real timestamps, passes with no switch: revision 01 forms only. Its
-    supersedes names the committed sequence-4 JWS."""
-    key, _ = keypair
-    text = DRAFT_SEQ5.read_text(encoding="utf-8")
-    assert text.count('"SET-AT-SIGNING"') == 2
-    text = text.replace('"issued_at": "SET-AT-SIGNING"', '"issued_at": "2026-12-17T00:00:00Z"')
-    text = text.replace('"valid_until": "SET-AT-SIGNING"', '"valid_until": "2027-03-17T00:00:00Z"')
-    json_path, jws_path = _write_endorsement(tmp_path, "seq5", json.loads(text), key, KID)
-
-    result, code = _appraise(
-        str(json_path), str(jws_path), "--jwk", str(jwk_path), "--previous", str(REAL_JWS),
-        "--now", "2026-12-18T00:00:00Z",
+def _appraise_live(*extra: str) -> tuple[dict, int]:
+    """The live sequence 5 with the committed JWK, no switch, and --previous
+    set to the superseded sequence 4. The clock is pinned inside sequence 5's
+    validity, 2026-12-17T01:27:50Z to 2027-03-17T01:27:50Z."""
+    return _appraise(
+        str(LIVE_JSON), str(LIVE_JWS), "--jwk", str(REAL_JWK), "--previous", str(REAL_JWS),
+        "--now", "2026-12-18T00:00:00Z", *extra,
     )
+
+
+def test_live_claimant_is_sequence_5_and_passes_by_default():
+    """The signed sequence 5 passes with no switch, and it supersedes the
+    signed sequence 4: a higher sequence number, and supersedes names the
+    SHA-256 of sequence 4's JWS (section 4.3.1)."""
+    result, code = _appraise_live()
     assert code == 0, result["reasons"]
-    assert (result["rollback"], result["revision_00_forms_accepted"]) == ("ok", False)
+    assert (result["verdict"], result["rollback"]) == ("pass", "ok")
+    assert result["signature"] == {"verified": True, "kid": "grasp-tmif-claimant-2026"}
+    assert result["freshness"]["issued_at"] == "2026-12-17T01:27:50Z"
+    assert result["revision_00_forms_accepted"] is False
+
+
+def test_live_claimant_reads_as_revision_01():
+    """Sequence 5 uses only revision 01 forms, declares a node count that
+    agrees with its three components, and states the tiers that the tool
+    derives (section 3.2)."""
+    result, _ = _appraise_live()
     assert result["forms_read"] == {"digest_entries": [COSE], "component_roles": ["underscore"]}
-    assert result["total_tcb_node_count"]["status"] == "agrees"
+    assert result["total_tcb_node_count"] == {"declared": 3, "counted": 3, "status": "agrees"}
+    tiers = [(c["derived_tier"], c["stated_derived_tier"], c["record_replay_tier"], c["stated_record_replay_tier"])
+             for c in result["components"]]
+    assert tiers == [(0, 0, 0, 0), (0, 0, 0, 0), (3, 3, 2, 2)]
+    assert result["components"][2]["record_bundle_redacted"] is True
 
 
 # The five dimensions, in vector order.
