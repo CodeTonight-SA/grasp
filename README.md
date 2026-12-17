@@ -518,6 +518,11 @@ signature, freshness, anti-rollback, the tiers of §3.2, and chain replay — ru
 stand-alone `tools/grasp-tmif-evaluate` (Apache-2.0); see *Check it yourself*
 in [`docs/tmif.md`](docs/tmif.md).
 
+Two signed AMEP verdicts that Staford Titus posted on issue 48 are kept as
+labelled worked examples, not as roots, in
+[`docs/amep-verdict-examples.md`](docs/amep-verdict-examples.md), with the
+stand-alone check `tools/grasp-amep-verdict-check` (Apache-2.0).
+
 ## Licence
 
 GRASP is **AGPL-3.0-only** (see `LICENSE`), with two exceptions: the
