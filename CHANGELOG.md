@@ -48,6 +48,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The README and the threat model no longer say that a GRASP record proves
+  its root lies outside the AI's control.** `grasp.idr_forest` admits a root
+  id by its prefix (`ci:`, `human:`, `council:`, `hypo:`), which is a check of
+  the id's form. Nothing in GRASP looks up the evidence that the id names, and
+  the root ids that GRASP's own tools write by default are placeholders. With
+  no root configured, `grasp verify` reports `anchored: true` for a decision
+  ledger that starts at such a placeholder. Both pages and the module's
+  docstring now say so, and the threat model lists the point under "What it
+  does not prove". No code changed. The entry for 0.1.0 below keeps its
+  wording, "rooted at exogenous anchors only", as the record of what that
+  release said.
+
 - **`tools/grasp-tmif-evaluate` no longer labels a whole component
   `mechanically_verified` because its record roots replayed.** Todd Kirton
   showed on the IETF RATS list (9 December 2026) that two endorsements

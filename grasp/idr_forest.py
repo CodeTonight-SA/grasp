@@ -3,17 +3,24 @@
 """IDR Forest — schema + canonicalising projection over signed decision records.
 
 This module ships the **Forest data structure** that organises signed IDR
-envelopes (:mod:`grasp.idr`) into a provenance graph rooted at exogenous
-anchors only, plus the canonicalising projection ℱ (``canonicalise``), the
+envelopes (:mod:`grasp.idr`) into a provenance graph that starts at declared
+root ids, plus the canonicalising projection ℱ (``canonicalise``), the
 tamper-detection verifier (``verify_chain_integrity``), deterministic replay,
 and RFC-6962 Merkle commitment with inclusion proofs.
 
-Exogenous anchoring is the design's load-bearing constraint: a chain of AI
-decisions must root at something the AI does not control — a CI run on tests
-that can fail, a human-authored commit, a cross-provider verdict, a
-pre-registered hypothesis. A record set that only confirms itself is theatre;
-rooting at exogenous anchors is what lets a skeptic independently refute or
-confirm the chain.
+Exogenous anchoring is the design's aim: a chain of AI decisions should root
+at something the AI does not control — a CI run on tests that can fail, a
+human-authored commit, a cross-provider verdict, a pre-registered hypothesis.
+A record set that only confirms itself is theatre.
+
+What this module checks is narrower, and a caller must not read more into it.
+A root id is admitted when it starts with one of the prefixes in
+``EXOGENOUS_ANCHOR_PATTERNS``: that is a check of the id's form. A node counts
+as anchored when its predecessor chain reaches an admitted root id. Nothing
+here looks up or verifies the evidence that a root id names. So "anchored"
+means "chains back to a declared root id". It does not mean "shown to be
+outside the AI's control". A caller that relies on a root must check that
+evidence itself.
 
 This module composes :mod:`grasp.idr` (signing), :mod:`grasp.verdict`
 (tri-state verdicts) and :mod:`grasp.merkle` (RFC-6962). It does NOT
@@ -90,9 +97,10 @@ class ForestNode:
 
 @dataclass(frozen=True)
 class Forest:
-    """Immutable forest of IDR nodes rooted at exogenous anchors.
+    """Immutable forest of IDR nodes that starts at declared root ids.
 
-    * ``roots`` is the tuple of admissible exogenous anchor ids.
+    * ``roots`` is the tuple of admitted root ids. Each passed the form check
+      (see the module docstring); none was checked against outside evidence.
     * ``nodes`` maps every node id to its ``ForestNode``.
     * ``edges`` maps every node id to its parent's id (or ``None`` at a
       root edge — the parent IS one of the ``roots``).
@@ -107,7 +115,8 @@ class Forest:
 
 def _is_admissible_anchor(anchor_id: object) -> bool:
     """``True`` if ``anchor_id`` is a str matching an admissible exogenous-anchor
-    prefix. A NON-str anchor — e.g. ``None`` from a ledger whose genesis record
+    prefix. This is a check of the id's form only: it does not look up the
+    anchor that the id names. A NON-str anchor — e.g. ``None`` from a ledger whose genesis record
     has ``predecessor_idr: null`` (a prove-it-artifact-seeded ledger) — returns
     ``False``, so callers raise a clean ``IdrForestError`` rather than crashing
     with ``AttributeError: 'NoneType' object has no attribute 'startswith'``. The

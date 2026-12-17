@@ -38,7 +38,7 @@ in any product. Deeds, not words.
 | Module | What it does |
 |---|---|
 | `grasp.idr` | Signed Intent Decision Records (IDRs): flat-JSON envelopes, HMAC-SHA256 / Ed25519 / ML-DSA-65 / dual-hybrid over a canonical body digest, predecessor hash-chaining, content addressing that excludes volatile metadata, optional output-hash binding, JSONL persistence with POSIX locking. |
-| `grasp.idr_forest` | The forest that organises IDRs into a provenance graph **rooted at exogenous anchors only** (CI runs, human commits, cross-provider verdicts, pre-registered hypotheses), with an RFC-6962 Merkle root, `O(log N)` inclusion proofs, tamper-detecting verification, and deterministic replay. |
+| `grasp.idr_forest` | The forest that organises IDRs into a provenance graph that starts at a **declared root id**. The id's prefix names the kind of outside anchor it claims: `ci:` a CI run, `human:` a human commit, `council:` a cross-provider verdict, `hypo:` a pre-registered hypothesis. GRASP checks the form of that id, not the evidence behind it (see [what a record does not prove](docs/THREAT-MODEL.md#what-it-does-not-prove)). The module also gives an RFC-6962 Merkle root, `O(log N)` inclusion proofs, tamper-detecting verification, and deterministic replay. |
 | `grasp.merkle` | The RFC-6962 (Certificate Transparency) Merkle primitive: domain-separated leaf/node hashing, inclusion proofs, verification. |
 | `grasp.context_chain` / `grasp.context_head` | The signed memory/belief chain: append-only `context-delta` records with an atomic HEAD pointer, two-axis verification (per-node signatures + content-addressed blob presence), and a signed cross-reference (`records_idr`) into the decision chain. |
 | `grasp.prove_it` | The deterministic citation floor: every claim carries a verbatim quote; the engine verifies each quote exists in its cited source (exact → whitespace/typographic-flexible → not found), records exact character offsets, and renders a self-contained HTML artifact where every citation is clickable and a fabricated one renders **red**. |
@@ -49,10 +49,17 @@ in any product. Deeds, not words.
 ## The three legs, and why they compose
 
 1. **Decision record** — `grasp.idr` + `grasp.idr_forest`: signed envelopes
-   (what/why/how/when), predecessor-chained, organised into a forest whose
-   roots must be *exogenous* — something the AI does not control. A record set
-   that only confirms itself is theatre; exogenous rooting is what lets a
-   skeptic independently check the chain.
+   (what/why/how/when), predecessor-chained, organised into a forest that
+   starts at a declared root id. Roots are meant to be *exogenous* — something
+   the AI does not control — because a record set that only confirms itself is
+   theatre. **GRASP does not check that yet.** It checks the form of the root
+   id (one of four prefixes). The first record's signature covers the id, so
+   the id cannot be swapped later without breaking that record, but the
+   process that signs the record is the one that chose the id. Anyone who
+   relies on a root must check the evidence behind it separately. The root ids
+   that GRASP's own tools write by default (`human:mcp-operator`,
+   `human:mcp-seal-sidecar`, `council:context-chain-genesis`) are placeholders
+   with no evidence behind them.
 2. **Belief record** — `grasp.context_chain`: an append-only signed chain of
    the evolving mental model, so the record carries what the system believed
    *at decision time*, not just its output.
