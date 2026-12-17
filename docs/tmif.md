@@ -160,8 +160,12 @@ python3 tools/grasp-tmif-evaluate \
   docs/tmif/grasp-tmif-claimant.jws \
   --jwks https://codetonight.co.za/.well-known/jwks.json \
   --chain https://raw.githubusercontent.com/CodeTonight-SA/grip-decision-chain/main/idr-public.jsonl \
-  --prefixes 501,3996
+  --prefixes 501,3996 \
+  --accept-revision-00-forms
 ```
+
+Sequence 4 was issued against revision 00, so it needs
+`--accept-revision-00-forms`, and sequence 5, once signed, replaces it.
 
 `--jwks` fetches the out-of-band key set described above instead of trusting
 the JWK committed beside the signature in this repository. `--chain`
@@ -193,18 +197,26 @@ audit, not a formal proof, and not the attestation of a TCB node or of the
 channels between nodes. Every appraisal lists those limits under
 `not_checked`.
 
-It reads two encodings, and says which one it read in `forms_read`:
+By default it follows revision 01, and a document in a revision 00 form
+fails, with a reason that cites the section:
 
 - **Digest entries.** Revision 01's form has `alg` as an integer from the
   IANA COSE Algorithms registry, -16 for SHA-256, and `val` in unpadded
-  base64url (§4.3.1). Sequence 4 uses the text name `sha-256` with a hex
-  `val`, which revision 00 allowed; the Evaluator still reads it, so the
-  signed Claimant here stays checkable. A digest under any other algorithm
-  is reported and not compared. A malformed entry fails the appraisal.
+  base64url. A text `alg` such as `sha-256` does not match the schema of
+  §4.3 (Figure 3 types `alg` as an integer), and §4.3.1 says `alg` MUST be
+  an integer and `val` MUST be unpadded base64url. A digest under any other
+  COSE algorithm is reported and not compared.
 - **Roles.** Revision 01 spells the six roles with underscores, such as
-  `application_logic` (§4.2.2). Sequence 4 spells them with hyphens. The
-  Evaluator reads both and adds a note, because §5.2 says a Verifier MUST
-  reject a defined role written in another spelling.
+  `application_logic` (§4.2.2), and §5.2 says a Verifier MUST reject a
+  defined role in any other casing or spelling, such as `application-logic`.
+
+One switch, `--accept-revision-00-forms`, reads exactly the two revision 00
+forms that sequence 4 uses: a text `alg` with a hex `val`, and a role
+spelled as a hyphenated label. The tiers stay those of revision 01. With the
+switch the output sets `revision_00_forms_accepted` to true, and a note says
+that a Verifier following revision 01 rejects the document. Any other
+spelling of a defined role fails with or without it. `forms_read` says which
+forms the document uses, in both modes.
 
 It also says plainly, in `notes`, when `total_tcb_node_count` is absent on a
 document with more than one TCB node, or disagrees with its own count

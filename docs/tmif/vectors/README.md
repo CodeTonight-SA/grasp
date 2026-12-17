@@ -9,6 +9,13 @@ The endorsements use the encoding of revision 01. Each digest entry has `alg`
 unpadded base64url (section 4.3.1). The role is spelled `application_logic`
 (section 4.2.2). `expected.json` gives the roots in hexadecimal.
 
+`tools/grasp-tmif-evaluate` follows revision 01 by default. A document that
+uses a text `alg` with a hex `val`, or a role in another spelling such as
+`application-logic`, fails (sections 4.3, 4.3.1 and 5.2). The switch
+`--accept-revision-00-forms` reads the two revision 00 forms and says so in
+its output. These vectors use only revision 01 forms, so every case runs
+without the switch.
+
 The cases answer four questions:
 
 1. Does your reader derive the same Merkle roots from a record chain?

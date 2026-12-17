@@ -21,9 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tools/grasp-tmif-evaluate` 0.3.0 follows revision 01 of the RATS draft**
   (`draft-laurie-rats-tmif-01`). Table 1 has no record route, and a new
   `record_replay_tier` follows Table 2 (§3.2), so the public decision chain
-  now reads L2 and record-replay tier 2 where it read L4. Digest entries are
-  read in revision 01's form (`alg` -16, `val` unpadded base64url, §4.3.1)
-  and in the hex form of the signed sequence-4 Claimant. `dimension_basis` is
+  now reads L2 and record-replay tier 2 where it read L4. By default it
+  fails revision 00 forms: a text `alg` with a hex `val` (§4.3, §4.3.1) and a
+  role in another spelling such as `application-logic` (§5.2). The signed
+  sequence-4 Claimant uses both, so it passes only with the new switch
+  `--accept-revision-00-forms`, which says so in the output. `dimension_basis` is
   renamed `verification_basis_by_dimension` (§4.4), and `verification_basis`
   now covers the dimensions of both tiers (§3.3). An unsigned draft of the
   sequence-5 Claimant is in `docs/tmif/drafts/`.
