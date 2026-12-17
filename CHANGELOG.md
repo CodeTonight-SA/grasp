@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`docs/tmif.md` says where the replayed chain file is now.** The
+  decision-chain repository's git history was restarted on 17 December 2026, so
+  GitHub no longer serves the commit that the replay table names. The file is
+  unchanged, and the page now names the commit that holds the same bytes. It
+  also says that the signed Claimant's `component_version` text names the old
+  commit, and that no check depends on that text.
+
 - **A missing crypto backend now refuses to sign instead of falling back to the
   shared-key HMAC-SHA256 scheme in silence** (GRASP#20). `signing_scheme()` raises
   `SigningBackendUnavailable`, naming the remedy (`pip install 'cryptography>=48'`)

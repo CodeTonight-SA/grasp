@@ -386,9 +386,17 @@ as he posted them:
 
 | What | SHA-256 | From |
 |---|---|---|
-| `idr-public.jsonl`, 3,996 rows | `a10d0fdd13775281c5664f23383229f9b0e6ee61fb248062e662792f3541ebff` | `grip-decision-chain` at commit `14757966e044e824fc22b786ee239f9f67e6cb86` |
+| `idr-public.jsonl`, 3,996 rows | `a10d0fdd13775281c5664f23383229f9b0e6ee61fb248062e662792f3541ebff` | `grip-decision-chain` at commit `14757966e044e824fc22b786ee239f9f67e6cb86` (see the note below) |
 | The 501 leaf hashes | `e68ba64e257bd385a38bfb6231224f443c0ec523f2cc6980d4f633180b648a9a` | this repository at commit `78872c3`, `docs/tmif/anchor/decision-chain-501-2026-07-06.leaf-hashes.txt` |
 | `replay_roots.py`, his script | `df860debc04e5fc5c697d0ea2ffe6823333f420d0251a58420b0a255435ecbe5` | his comment |
+
+The decision-chain repository's git history was restarted on 17 December 2026,
+so GitHub no longer serves the commit `14757966`. The file did not change: the
+same bytes, with the SHA-256 above, are at commit
+`5cea00a3d495b961e0c82a923d666f310c5ce4b7` (checked on 17 December 2026). The
+signed Claimant names the old commit in its `component_version` text. The
+Evaluator checks that this text is a string and repeats it, and no tier and no
+root depends on it.
 
 We ran his script from a clean folder on those inputs and got the same four
 lines as he did:
