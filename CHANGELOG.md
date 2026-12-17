@@ -21,7 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`tools/grasp-tmif-evaluate` 0.3.0 follows revision 01 of the RATS draft**
   (`draft-laurie-rats-tmif-01`). Table 1 has no record route, and a new
   `record_replay_tier` follows Table 2 (§3.2), so the public decision chain
-  now reads L2 and record-replay tier 2 where it read L4. By default it
+  now reads L2 and record-replay tier 2 where it read L4
+  ([the derivation](docs/tmif.md#how-the-decision-chain-reads-under-revision-01)).
+  By default it
   fails revision 00 forms: a text `alg` with a hex `val` (§4.3, §4.3.1) and a
   role in another spelling such as `application-logic` (§5.2). The
   sequence-4 Claimant uses both, so it passes only with the new switch
@@ -53,12 +55,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed appraisal reports `not_appraised`. The output also carries
   `tool_version` and `not_checked`, the list of what the tool never checks. A
   consumer that read `verification_basis == "mechanically_verified"` now reads
-  `dimension_basis.refval_reproducibility`.
+  `dimension_basis.refval_reproducibility`. This entry describes version
+  0.2.0. Version 0.3.0, under Changed above, renames `dimension_basis` to
+  `verification_basis_by_dimension` and takes the weakest basis across both
+  tiers.
 
 ### Added
 
 - **TMIF record-replay vectors** in `docs/tmif/vectors/` (Apache-2.0): four
-  small synthetic chains, three signed endorsements, eleven cases with their
+  small synthetic chains, four signed endorsements, eleven cases with their
   expected results, and the leaf rule in prose, so a reader can be written
   without GRASP's code. They include a hash-preserving redacted bundle and the
   declared-rigor case. `generate.py --check` confirms the bytes.

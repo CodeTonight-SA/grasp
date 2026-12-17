@@ -161,8 +161,8 @@ MAX_SUBMODULE_DEPTH = 8
 # Two readings of the draft that every result depends on. Printed in every
 # appraisal, so they travel with the result and not only with the docstrings.
 READINGS = (
-    "Table 2 tier 1 (section 3.2, Table 2) is derived when a component names a runtime_record_root; "
-    "this tool does not check that the root is logged.",
+    "Table 2 tier 1 (section 3.2, Table 2) is derived when its two vector predicates hold and the "
+    "component names a runtime_record_root. This tool does not check that the root is logged.",
     "Each component or submodule, except one whose role is untrusted_host, counts as one TCB node "
     "(section 5.1 item 3).",
 )

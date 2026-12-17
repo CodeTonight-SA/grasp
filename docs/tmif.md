@@ -9,15 +9,16 @@ artifacts they can verify. TMIF produces no provenance records itself; it is a
 TMIF now comes as two orthogonal IETF Internet-Drafts, split along the RATS
 (RFC 9334) / SCITT (RFC 9943) boundary:
 
-- [`draft-laurie-rats-tmif-00`](https://datatracker.ietf.org/doc/draft-laurie-rats-tmif/),
+- [`draft-laurie-rats-tmif`](https://datatracker.ietf.org/doc/draft-laurie-rats-tmif/),
   *Transparency Metadata Endorsements and Appraisal Claims for Remote
-  Attestation*, Laurie et al. (Google), 30 November 2026, expires 3 June 2027.
-- [`draft-laurie-scitt-tmif-profile-00`](https://datatracker.ietf.org/doc/draft-laurie-scitt-tmif-profile/),
+  Attestation*, Laurie et al. (Google).
+- [`draft-laurie-scitt-tmif-profile`](https://datatracker.ietf.org/doc/draft-laurie-scitt-tmif-profile/),
   *A SCITT Profile for Falsifiable System Transparency and Software Provenance*,
-  same authors, same date, expires 3 June 2027.
+  same authors.
 
-Both replace the earlier `draft-laurie-tmif-02` (now Replaced in the
-Datatracker), which used a single self-asserted transparency level from 1 to 5.
+Both first appeared as revision 00 on 30 November 2026. They replace the
+earlier `draft-laurie-tmif-02` (now Replaced in the Datatracker), which used a
+single self-asserted transparency level from 1 to 5.
 
 Both drafts are now at revision 01, dated 15 December 2026 and expiring
 18 June 2027, as the header of each states. The RATS draft is
@@ -241,13 +242,16 @@ document with more than one TCB node, or disagrees with its own count
 `all_tcb_nodes_attested`, because it attests no node. It prints no other EAR
 field of §4.4 that it does not compute.
 
-Nested submodules (§4.3, Figure 3) are appraised exactly like components, to eight levels below the top, and each result is reported under `submodules` in its parent's, as §5.1 item 3 asks a Verifier to walk them all.
+Nested submodules (§4.3, Figure 3) are appraised exactly like components, to
+eight levels below the top, and each result is reported under `submodules` in
+its parent's, as §5.1 item 3 asks a Verifier to walk them all.
 
 Every appraisal also lists, in `readings`, two readings of the draft that its
-results depend on. Table 2 tier 1 is derived when a component names a
-`runtime_record_root`; the Evaluator does not check that the root is logged
-(§3.2, Table 2). Each component or submodule, except one whose role is
-`untrusted_host`, counts as one TCB node (§5.1 item 3).
+results depend on. Table 2 tier 1 is derived when its two vector predicates
+hold and the component names a `runtime_record_root`. The Evaluator does not
+check that the root is logged (§3.2, Table 2). Each component or submodule,
+except one whose role is `untrusted_host`, counts as one TCB node
+(§5.1 item 3).
 
 The appraisal reports a basis **for each vector dimension**, in
 `verification_basis_by_dimension`, the name §4.4 gives it. §3.3 of the draft
@@ -291,7 +295,9 @@ that is `witnessed_log`, `public_binary`, `pre_deployment`,
   needs `public_source`, which is 4, and the chain declares 3 (§3.2, Table 1).
   Under revision 00 the same vector derived L4 by a record-layer route;
   revision 01 removed it, so that Table 1 is strictly monotonic (§3.2, the
-  note under Table 2).
+  note under Table 2). That note counts 4 vectors at L4 and 16 at
+  deterministic replay over the 1,200 possible vectors. The test suite sweeps
+  all 1,200 and finds the same two counts, and no vector in both sets.
 - **Table 2 gives record-replay tier 2**, deterministic replay: a witnessed
   log, a public bundle, a disclosure timing of 3 and a replay of 3. Tier 3
   would need `verification_rigor` 4, `formal_impl_proof` (§3.2, Table 2). The
