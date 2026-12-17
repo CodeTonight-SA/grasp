@@ -176,8 +176,10 @@ what it later writes to the ledger.
   anchor defaulted to a placeholder claiming a human started the session —
   true for one interactive stdio run, not for a long-lived bridge process
   serving many callers over time. `GRASP_GENESIS_ANCHOR` lets a deployment
-  declare the real anchor it roots at, checked against the same admissible
-  classes the ledger itself uses (`ci:` / `human:` / `council:` / `hypo:`).
+  declare the anchor it roots at. GRASP checks that the declared id starts
+  with one of the four prefixes the ledger itself uses (`ci:` / `human:` /
+  `council:` / `hypo:`) and nothing more. It does not check that the named
+  anchor exists (see [What it does not prove](#what-it-does-not-prove)).
 
 Neither of these is a ledger-tamper attack — the signed records this page is
 about are unaffected either way. They are the boundary of what a *reachable
@@ -186,14 +188,19 @@ server process* should be trusted to do, which matters the moment
 
 ## What a GRASP record proves
 
+*Corrected on 17 December 2026: earlier versions of this page listed exogenous
+roots among the things a record proves. The code checks the form of a root id
+only. See the first entry under
+[What it does not prove](#what-it-does-not-prove).*
+
 Calibrated positive claims — each one is what the arithmetic checks, nothing
 more:
 
 - **Integrity**: no sealed field of any record has changed since sealing,
   unless the sealing key itself was used (A3).
-- **Linkage**: each record chains to its predecessor; the history is ordered
-  and rooted at exogenous anchors (CI runs, human commits, cross-provider
-  verdicts, pre-registered hypotheses) — something the AI does not control.
+- **Linkage**: each record chains to its predecessor, so the history is
+  ordered and starts at a declared root id. The first record's seal covers
+  that id, so the id cannot be changed later without the sealing key (A3).
 - **Completeness since anchoring**: every record committed under an anchored
   root is still present (A2), receipts permitting.
 - **Existence by time**: anchored roots existed before their Bitcoin block's
@@ -205,6 +212,18 @@ more:
 
 ## What it does not prove
 
+- **That a root lies outside the AI's control.** GRASP checks only the form
+  of a root id: it must start with `ci:`, `human:`, `council:` or `hypo:`.
+  Nothing in GRASP looks up or checks the evidence that the id names. The
+  root ids that GRASP's own tools write by default (`human:mcp-operator`,
+  `human:mcp-seal-sidecar`, `council:context-chain-genesis`) are placeholders
+  with no evidence behind them. With no root configured, `grasp verify`
+  reports `anchored: true` and `ok: true` for a decision ledger that starts
+  at `human:mcp-operator`, and for one that starts at any id with one of the
+  four prefixes. In that output, `anchored` means that every record chains
+  back to a declared root id. It does not mean that the root is exogenous. It
+  also does not mean a Bitcoin timestamp: `grasp anchor` adds that as a
+  separate step.
 - **Authorship of ideas.** A record proves what was *recorded*, not who
   originated the underlying content or whether an AI was involved at all.
 - **Source authenticity.** The citation floor proves a quote is verbatim in
