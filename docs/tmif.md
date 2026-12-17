@@ -366,6 +366,31 @@ sequence-4 `.jws`, the rule sequence 4 followed for its predecessor
 `derived_tier` and `record_replay_tier` that the Evaluator derives. It has a
 new `endorsement_id`.
 
+## Replays by others
+
+On 15 December 2026 Staford Titus (AMEP) replayed the public decision chain
+with a reader that he wrote from the prose leaf rule in
+[`tmif/vectors/README.md`](tmif/vectors/README.md), without opening our
+Evaluator or the anchor checker. He re-derived both record roots of the
+Claimant:
+
+| Rows | Root | Redacted rows |
+|---|---|---|
+| The first 501 | `0bba0792bf9f71caa815d0c42daf27f45baf07ef9749523be666f103a7f1bcb4` | 52 |
+| All 3,996 | `6b2b6692ea60b24f6b7da46a7a40314500f61d299a815c428d7b4d1ffd5d6014` | 199 |
+
+His script, its digest, the digests of his inputs and his figures are in [his
+comment on issue
+48](https://github.com/CodeTonight-SA/grasp/issues/48#issuecomment-7720207787).
+We ran his script from a clean folder on the same pinned inputs and got the
+same four lines.
+
+This is the first replay of the real log that anyone outside CodeTonight has
+reported to us. It shows that the roots re-derive from the published rows and
+the published leaf rule. It does not check the OpenTimestamps proofs or the
+Bitcoin blocks. So it supports `refval_reproducibility`, and it says nothing
+about `log_assurance`.
+
 ## Falsifier
 
 This positioning is wrong — and this document gets re-examined — if TMIF
