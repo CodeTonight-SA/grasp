@@ -215,6 +215,8 @@ audit, not a formal proof, and not the attestation of a TCB node or of the
 channels between nodes. Every appraisal lists those limits under
 `not_checked`.
 
+It checks that `tmif_version` is "0.3.0" and that each plain field it reads has the type Figure 3 of §4.3 gives it, but it is not a full schema validator: it reads no `claims`, no `governance_claims` and no extension field, and ignores every field it does not read.
+
 By default it follows revision 01, and a document in a revision 00 form
 fails, with a reason that cites the section:
 
