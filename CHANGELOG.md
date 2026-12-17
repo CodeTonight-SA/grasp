@@ -82,6 +82,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`docs/tmif.md` names an outside replay of the public decision chain, the
+  first that anyone has reported to us.** On 15 December 2026 Staford Titus
+  (AMEP) re-derived both record roots that the Claimant names with his own
+  reader, written, by his account, without GRASP's code. He posted the script
+  and its digests on issue 48. The page pins the inputs by digest, shows the
+  four output lines, and says what the replay shows and what it does not.
+
 - **TMIF record-replay vectors** in `docs/tmif/vectors/` (Apache-2.0): four
   small synthetic chains, four signed endorsements, eleven cases with their
   expected results, and the leaf rule in prose, so a reader can be written

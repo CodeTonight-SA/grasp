@@ -366,6 +366,46 @@ sequence-4 `.jws`, the rule sequence 4 followed for its predecessor
 `derived_tier` and `record_replay_tier` that the Evaluator derives. It has a
 new `endorsement_id`.
 
+## Replays by others
+
+On 15 December 2026 Staford Titus (AMEP) replayed the public decision chain
+with his own reader. By his account, he wrote it from the prose leaf rule in
+[`tmif/vectors/README.md`](tmif/vectors/README.md), without opening our
+Evaluator or the anchor checker. He re-derived both record roots that the
+Claimant names:
+
+| Rows | Root he re-derived | Redacted rows |
+|---|---|---|
+| The first 501 | `0bba0792bf9f71caa815d0c42daf27f45baf07ef9749523be666f103a7f1bcb4` | 52 |
+| All 3,996 | `6b2b6692ea60b24f6b7da46a7a40314500f61d299a815c428d7b4d1ffd5d6014` | 199 |
+
+His script and his figures are in [his comment on issue
+48](https://github.com/CodeTonight-SA/grasp/issues/48#issuecomment-7720207787).
+A comment can change, so the inputs and the script are pinned here by SHA-256,
+as he posted them:
+
+| What | SHA-256 | From |
+|---|---|---|
+| `idr-public.jsonl`, 3,996 rows | `a10d0fdd13775281c5664f23383229f9b0e6ee61fb248062e662792f3541ebff` | `grip-decision-chain` at commit `14757966e044e824fc22b786ee239f9f67e6cb86` |
+| The 501 leaf hashes | `e68ba64e257bd385a38bfb6231224f443c0ec523f2cc6980d4f633180b648a9a` | this repository at commit `78872c3`, `docs/tmif/anchor/decision-chain-501-2026-07-06.leaf-hashes.txt` |
+| `replay_roots.py`, his script | `df860debc04e5fc5c697d0ea2ffe6823333f420d0251a58420b0a255435ecbe5` | his comment |
+
+We ran his script from a clean folder on those inputs and got the same four
+lines as he did:
+
+```text
+rows 3996
+root over 501: 0bba0792bf9f71caa815d0c42daf27f45baf07ef9749523be666f103a7f1bcb4  (redacted rows: 52)
+root over 3996: 6b2b6692ea60b24f6b7da46a7a40314500f61d299a815c428d7b4d1ffd5d6014  (redacted rows: 199)
+leaf-hash file: 501 lines, 0 differ from the derived leaves
+```
+
+This is the first replay of the real log that anyone outside CodeTonight has
+reported to us. It shows that the roots re-derive from the published rows and
+the published leaf rule. It does not check the OpenTimestamps proofs or the
+Bitcoin blocks. So it supports `refval_reproducibility`, and it says nothing
+about `log_assurance`.
+
 ## Falsifier
 
 This positioning is wrong — and this document gets re-examined — if TMIF
