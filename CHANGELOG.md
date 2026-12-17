@@ -56,7 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no root configured, `grasp verify` reports `anchored: true` for a decision
   ledger that starts at such a placeholder. Both pages and the module's
   docstring now say so, and the threat model lists the point under "What it
-  does not prove". No code changed. The entry for 0.1.0 below keeps its
+  does not prove". No behaviour changed: in the code, only docstrings changed.
+  The entry for 0.1.0 below keeps its
   wording, "rooted at exogenous anchors only", as the record of what that
   release said.
 

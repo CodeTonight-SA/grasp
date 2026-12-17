@@ -53,13 +53,14 @@ in any product. Deeds, not words.
    starts at a declared root id. Roots are meant to be *exogenous* — something
    the AI does not control — because a record set that only confirms itself is
    theatre. **GRASP does not check that yet.** It checks the form of the root
-   id (one of four prefixes). The first record's signature covers the id, so
-   the id cannot be swapped later without breaking that record, but the
-   process that signs the record is the one that chose the id. Anyone who
-   relies on a root must check the evidence behind it separately. The root ids
-   that GRASP's own tools write by default (`human:mcp-operator`,
-   `human:mcp-seal-sidecar`, `council:context-chain-genesis`) are placeholders
-   with no evidence behind them.
+   id (one of four prefixes). The first record's seal covers the id, so nobody
+   without the sealing key can swap the id later without breaking that record.
+   But the process that seals the record holds that key, and it is the one
+   that chose the id. Anyone who relies on a root must check the evidence
+   behind it separately. The root ids that GRASP's own tools write by default
+   (`human:mcp-operator`, `human:mcp-seal-sidecar`,
+   `council:context-chain-genesis`) are placeholders with no evidence behind
+   them.
 2. **Belief record** — `grasp.context_chain`: an append-only signed chain of
    the evolving mental model, so the record carries what the system believed
    *at decision time*, not just its output.

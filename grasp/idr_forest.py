@@ -116,8 +116,9 @@ class Forest:
 def _is_admissible_anchor(anchor_id: object) -> bool:
     """``True`` if ``anchor_id`` is a str matching an admissible exogenous-anchor
     prefix. This is a check of the id's form only: it does not look up the
-    anchor that the id names. A NON-str anchor — e.g. ``None`` from a ledger whose genesis record
-    has ``predecessor_idr: null`` (a prove-it-artifact-seeded ledger) — returns
+    anchor that the id names. A NON-str anchor — e.g. ``None`` from a ledger
+    whose genesis record has ``predecessor_idr: null`` (a
+    prove-it-artifact-seeded ledger) — returns
     ``False``, so callers raise a clean ``IdrForestError`` rather than crashing
     with ``AttributeError: 'NoneType' object has no attribute 'startswith'``. The
     verifier must never crash on a real on-disk ledger; a non-anchorable root is

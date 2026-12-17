@@ -179,7 +179,7 @@ what it later writes to the ledger.
   declare the anchor it roots at. GRASP checks that the declared id starts
   with one of the four prefixes the ledger itself uses (`ci:` / `human:` /
   `council:` / `hypo:`) and nothing more. It does not check that the named
-  anchor exists (see "What it does not prove").
+  anchor exists (see [What it does not prove](#what-it-does-not-prove)).
 
 Neither of these is a ledger-tamper attack — the signed records this page is
 about are unaffected either way. They are the boundary of what a *reachable
@@ -188,18 +188,19 @@ server process* should be trusted to do, which matters the moment
 
 ## What a GRASP record proves
 
-Calibrated positive claims — each one is what the arithmetic checks, nothing
-more:
-
 *Corrected on 17 December 2026: earlier versions of this page listed exogenous
 roots among the things a record proves. The code checks the form of a root id
-only. See the first entry under "What it does not prove".*
+only. See the first entry under
+[What it does not prove](#what-it-does-not-prove).*
+
+Calibrated positive claims — each one is what the arithmetic checks, nothing
+more:
 
 - **Integrity**: no sealed field of any record has changed since sealing,
   unless the sealing key itself was used (A3).
 - **Linkage**: each record chains to its predecessor, so the history is
-  ordered and starts at a declared root id. The first record's signature
-  covers that id.
+  ordered and starts at a declared root id. The first record's seal covers
+  that id, so the id cannot be changed later without the sealing key (A3).
 - **Completeness since anchoring**: every record committed under an anchored
   root is still present (A2), receipts permitting.
 - **Existence by time**: anchored roots existed before their Bitcoin block's
