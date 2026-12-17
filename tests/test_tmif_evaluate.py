@@ -90,8 +90,11 @@ def _b64url_decode(text: str) -> bytes:
 
 
 # The two digest-entry forms the tool reads: revision 01's (section 4.3.1: alg
-# -16, val unpadded base64url) and the one sequence 4 of the Claimant uses.
+# -16, val unpadded base64url) and the one sequence 4 of the Claimant uses,
+# which revision 00 allowed and which needs the switch below.
 COSE, TEXT_HEX = "cose_int_base64url", "text_name_hex"
+ACCEPT = "--accept-revision-00-forms"
+DRAFT_SEQ5 = ROOT / "docs" / "tmif" / "drafts" / "grasp-tmif-claimant-seq5.draft.json"
 
 
 def _digest_entry(raw: bytes, form: str, **extra: str) -> dict:
@@ -183,10 +186,11 @@ def _base_doc(**overrides) -> dict:
 # ---------------------------------------------------------------------------
 
 def test_published_claimant_passes():
-    """The real docs/tmif/ Claimant verifies end to end. --now is pinned
-    inside its validity window so this never breaks on 2027-03-02."""
+    """The real docs/tmif/ Claimant verifies end to end with the revision 00
+    switch, because sequence 4 was issued against revision 00. --now is
+    pinned inside its validity window so this never breaks on 2027-03-02."""
     result, code = _appraise(
-        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
+        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
     )
     assert code == 0
     assert result["verdict"] == "pass"
@@ -210,7 +214,7 @@ def test_published_claimant_without_a_chain_is_all_declared():
     of every component is a declaration, and the appraisal says what the tool
     never checks."""
     result, _ = _appraise(
-        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
+        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
     )
     assert {c["verification_basis"] for c in result["components"]} == {"self_asserted"}
     assert {
@@ -226,19 +230,62 @@ def test_published_claimant_without_a_chain_is_all_declared():
     assert chain["basis_dimensions"] == [_LG, _VIS, _TIM, _REP]
 
 
-def test_published_claimant_is_read_in_the_forms_of_sequence_4():
+def test_published_claimant_passes_with_the_switch_and_says_so():
     """Sequence 4 predates revision 01: text-name hex digests and hyphenated
-    roles, and no total_tcb_node_count. It stays checkable, and the appraisal
-    says which forms it read and that the node count is absent."""
+    roles, and no total_tcb_node_count. With the switch it passes, and the
+    appraisal says that revision 00 forms were accepted, that a revision 01
+    Verifier rejects the document, and that the node count is absent."""
     result, code = _appraise(
-        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
+        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
     )
     assert code == 0
+    assert result["revision_00_forms_accepted"] is True
     assert result["forms_read"] == {"digest_entries": [TEXT_HEX], "component_roles": ["hyphen"]}
     assert [entry["digest_form"] for entry in result["supersedes"]] == [TEXT_HEX]
     assert result["total_tcb_node_count"] == {"declared": None, "counted": 3, "status": "absent"}
     assert any("total_tcb_node_count is absent" in note for note in result["notes"])
-    assert any("hyphens" in note and "section 5.2" in note for note in result["notes"])
+    assert any(
+        "Revision 00 forms were accepted" in note and "follows revision 01 rejects this document" in note
+        for note in result["notes"]
+    )
+
+
+def test_published_claimant_fails_by_default_with_both_reasons():
+    """Without the switch the tool follows revision 01, so sequence 4 fails:
+    its roles break section 5.2 and its digest entries break sections 4.3 and
+    4.3.1. forms_read still says what was read, and nothing was accepted."""
+    result, code = _appraise(
+        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
+    )
+    assert (code, result["verdict"]) == (1, "fail")
+    assert result["revision_00_forms_accepted"] is False
+    assert result["forms_read"] == {"digest_entries": [TEXT_HEX], "component_roles": ["hyphen"]}
+    role_reasons = [r for r in result["reasons"] if "'application-logic'" in r and "section 5.2" in r]
+    digest_reasons = [r for r in result["reasons"] if "not a COSE integer" in r and "section 4.3.1" in r]
+    assert (len(role_reasons), len(digest_reasons)) == (3, 3)
+    assert all(ACCEPT in r for r in role_reasons + digest_reasons)
+    assert {c["verification_basis"] for c in result["components"]} == {"not_appraised"}
+
+
+def test_sequence_5_draft_passes_by_default(tmp_path, keypair, jwk_path):
+    """The committed sequence-5 draft, signed here with the test key and
+    real timestamps, passes with no switch: revision 01 forms only. Its
+    supersedes names the committed sequence-4 JWS."""
+    key, _ = keypair
+    text = DRAFT_SEQ5.read_text(encoding="utf-8")
+    assert text.count('"SET-AT-SIGNING"') == 2
+    text = text.replace('"issued_at": "SET-AT-SIGNING"', '"issued_at": "2026-12-17T00:00:00Z"')
+    text = text.replace('"valid_until": "SET-AT-SIGNING"', '"valid_until": "2027-03-17T00:00:00Z"')
+    json_path, jws_path = _write_endorsement(tmp_path, "seq5", json.loads(text), key, KID)
+
+    result, code = _appraise(
+        str(json_path), str(jws_path), "--jwk", str(jwk_path), "--previous", str(REAL_JWS),
+        "--now", "2026-12-18T00:00:00Z",
+    )
+    assert code == 0, result["reasons"]
+    assert (result["rollback"], result["revision_00_forms_accepted"]) == ("ok", False)
+    assert result["forms_read"] == {"digest_entries": [COSE], "component_roles": ["underscore"]}
+    assert result["total_tcb_node_count"]["status"] == "agrees"
 
 
 # The five dimensions, in vector order.
@@ -426,15 +473,17 @@ def test_issued_at_in_the_future_beyond_skew_fails(tmp_path, keypair, jwk_path):
 def test_rollback_ok_passes(tmp_path, keypair, jwk_path, form):
     """Control: a correctly-superseding endorsement passes, proving the
     rollback mechanism accepts a genuinely valid chain, not just rejects bad
-    ones, with supersedes in either digest form."""
+    ones, with supersedes in revision 01's form, or in revision 00's form
+    with the switch."""
     key, _ = keypair
     _, prev_jws = _write_endorsement(tmp_path, "previous", _base_doc(sequence_number=1), key, KID)
     previous_digest = hashlib.sha256(prev_jws.read_bytes()).digest()
     current = _base_doc(sequence_number=2, supersedes=[_digest_entry(previous_digest, form)])
     cur_json, cur_jws = _write_endorsement(tmp_path, "current", current, key, KID)
 
+    switch = [ACCEPT] if form == TEXT_HEX else []
     result, code = _appraise(
-        str(cur_json), str(cur_jws), "--jwk", str(jwk_path), "--previous", str(prev_jws), "--now", NOW,
+        str(cur_json), str(cur_jws), "--jwk", str(jwk_path), "--previous", str(prev_jws), "--now", NOW, *switch,
     )
     assert code == 0, result["reasons"]
     assert result["rollback"] == "ok"
@@ -591,15 +640,17 @@ def _build_chain_doc(tmp_path: Path, key: Ed25519PrivateKey, form: str = COSE) -
 
 @pytest.mark.parametrize("form", [COSE, TEXT_HEX])
 def test_chain_replay_matches_with_redacted_row(tmp_path, keypair, jwk_path, form):
-    """Both digest forms re-derive, and the appraisal names the form it read
-    (revision 01's, section 4.3.1, or the one of sequence 4)."""
+    """Both digest forms re-derive, revision 00's with the switch, and the
+    appraisal names the form it read (revision 01's, section 4.3.1, or the
+    one of sequence 4)."""
     key, _ = keypair
     published_rows, json_path, jws_path = _build_chain_doc(tmp_path, key, form)
     chain_path = _write_chain(tmp_path, "chain.jsonl", published_rows)
 
+    switch = [ACCEPT] if form == TEXT_HEX else []
     result, code = _appraise(
         str(json_path), str(jws_path), "--jwk", str(jwk_path),
-        "--chain", str(chain_path), "--prefixes", "3,5", "--now", NOW,
+        "--chain", str(chain_path), "--prefixes", "3,5", "--now", NOW, *switch,
     )
     assert code == 0, result["reasons"]
     assert result["verdict"] == "pass"
@@ -637,20 +688,22 @@ def test_mismatched_base64url_root_fails(tmp_path, keypair, jwk_path):
     assert any(ref["val"] in r and "did not re-derive" in r for r in result["reasons"])
 
 
-@pytest.mark.parametrize("entry,problem", [
-    ({"alg": -16, "val": _b64url(b"\x22" * 32) + "="}, "is not unpadded base64url"),
-    ({"alg": -16, "val": (b"\x22" * 32).hex()}, "decodes to 48 bytes"),
-    ({"alg": "sha-256", "val": _b64url(b"\x22" * 32)}, "is not hexadecimal"),
-], ids=["padded", "hex-under-cose-alg", "base64url-under-text-alg"])
-def test_malformed_digest_entries_fail(tmp_path, keypair, jwk_path, entry, problem):
-    """Section 4.3.1: val MUST be unpadded base64url beside a COSE integer.
-    A digest that cannot be read is a finding, not a silent mismatch."""
+@pytest.mark.parametrize("entry,switch,problem", [
+    ({"alg": -16, "val": _b64url(b"\x22" * 32) + "="}, [], "is not unpadded base64url"),
+    ({"alg": -16, "val": (b"\x22" * 32).hex()}, [], "decodes to 48 bytes"),
+    ({"alg": "sha-256", "val": (b"\x22" * 32).hex()}, [], "is not a COSE integer"),
+    ({"alg": "sha-256", "val": _b64url(b"\x22" * 32)}, [ACCEPT], "is not hexadecimal"),
+], ids=["padded", "hex-under-cose-alg", "revision-00-form-by-default", "base64url-under-text-alg-switched"])
+def test_malformed_digest_entries_fail(tmp_path, keypair, jwk_path, entry, switch, problem):
+    """Section 4.3.1: val MUST be unpadded base64url beside a COSE integer,
+    and Figure 3 of section 4.3 types alg as int, so by default a text alg
+    fails. A digest that cannot be read is a finding, not a silent mismatch."""
     key, _ = keypair
     doc = _base_doc()
     doc["components"][0]["reference_measurements"] = [{**entry, "measurement_source": "runtime_record_root"}]
     json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
 
-    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW, *switch)
     assert code == 1
     assert [root["status"] for root in result["components"][0]["runtime_record_roots"]] == ["malformed"]
     assert any(problem in r for r in result["reasons"])
@@ -732,26 +785,31 @@ def test_record_bundle_redacted_that_is_not_a_boolean_fails(tmp_path, keypair, j
     assert any("record_bundle_redacted" in r and "not a boolean" in r for r in result["reasons"])
 
 
-@pytest.mark.parametrize("role,form", [
-    ("application_logic", "underscore"),
-    ("application-logic", "hyphen"),
-    ("urn:example:role:private", "other"),
-], ids=["underscore", "hyphen", "other"])
-def test_both_role_spellings_are_read_and_named(tmp_path, keypair, jwk_path, role, form):
-    """Section 4.2.2 spells roles with underscores; sequence 4 used hyphens.
-    Both pass, the appraisal names the spelling read, and the hyphen form
-    carries a note that section 5.2 asks a Verifier to reject it."""
+@pytest.mark.parametrize("role,form,switch,exit_code", [
+    ("application_logic", "underscore", [], 0),
+    ("application-logic", "hyphen", [], 1),
+    ("application-logic", "hyphen", [ACCEPT], 0),
+    ("Application_Logic", "other_spelling", [], 1),
+    ("APPLICATION-LOGIC", "other_spelling", [ACCEPT], 1),
+    ("urn:example:role:private", "other", [], 0),
+], ids=["underscore", "hyphen-by-default", "hyphen-switched", "casing", "casing-switched", "other"])
+def test_role_spellings_follow_section_5_2(tmp_path, keypair, jwk_path, role, form, switch, exit_code):
+    """Section 4.2.2 spells roles with underscores, and section 5.2 says a
+    Verifier MUST reject any other casing or spelling of a defined role. The
+    switch reads revision 00's hyphen spelling, and no other. The appraisal
+    names the spelling read in every case."""
     key, _ = keypair
     doc = _base_doc()
     doc["components"][0]["component_role"] = role
     json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
 
-    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
-    assert code == 0
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW, *switch)
+    assert code == exit_code, result["reasons"]
     assert result["components"][0]["component_role_form"] == form
     assert result["forms_read"]["component_roles"] == [form]
-    hyphen_note = any("hyphens" in note and "section 5.2" in note for note in result["notes"])
-    assert hyphen_note is (form == "hyphen")
+    rejected = any(repr(role) in r and "section 5.2" in r for r in result["reasons"])
+    assert rejected is (exit_code == 1)
+    assert result["revision_00_forms_accepted"] is (form == "hyphen" and bool(switch))
 
 
 def _second_component(**overrides) -> dict:

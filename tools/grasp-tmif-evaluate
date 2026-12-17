@@ -20,33 +20,45 @@ Checks (all deterministic; any FAIL sets the verdict to "fail" and exit 1):
                    [issued_at - 300s, valid_until] (4.3.1).
   5. NONCE         a present nonce carries at least 64 bits (4.3.1).
   6. DIGESTS       every digest entry in supersedes and reference_measurements
-                   is well formed. Two forms are read, and the form read is
-                   reported: revision 01's (alg a COSE integer, val unpadded
-                   base64url, 4.3.1), and the text name with a hex val that
-                   sequence 4 of GRASP's Claimant uses. Only SHA-256 is
-                   compared; any other algorithm is reported, not guessed.
-  7. ROLLBACK      with --previous, sequence_number is strictly greater than
+                   has alg as a COSE integer and val in unpadded base64url
+                   (4.1; 4.3, Figure 3; 4.3.1). Only SHA-256 is compared; any
+                   other algorithm is reported, not guessed.
+  7. ROLES         no component_role spells a defined role another way: the
+                   six roles are written with underscores (4.2.2), and section
+                   5.2 says a Verifier MUST reject any other casing or
+                   spelling of them.
+  8. ROLLBACK      with --previous, sequence_number is strictly greater than
                    the previous endorsement's, and supersedes names the SHA-256
                    of the previous JWS file's bytes (4.3.1).
-  8. VECTOR        every component's five transparency-vector dimensions are
+  9. VECTOR        every component's five transparency-vector dimensions are
                    integers in range, and a present record_bundle_redacted is
                    a boolean (4.2.2, transparency-vector-map).
-  9. EMBARGO       max_embargo_seconds is present when disclosure_timing == 2.
- 10. TIERS         each component's Table 1 tier and Table 2 record-replay
+ 10. EMBARGO       max_embargo_seconds is present when disclosure_timing == 2.
+ 11. TIERS         each component's Table 1 tier and Table 2 record-replay
                    tier (3.2) are derived from its own vector; a stated
                    derived_tier or record_replay_tier that disagrees is
                    reported — the Verifier's own derivation is never
                    overridden by it.
- 11. REPLAY        with --chain, every SHA-256 runtime_record_root reference
+ 12. REPLAY        with --chain, every SHA-256 runtime_record_root reference
                    is recomputed under the published leaf rule and marked
                    matched / unmatched against the chain.
 
-Reported, never failed (in ``notes``): the role spelling read (4.2.2), and a
-total_tcb_node_count that is absent or disagrees with the nodes counted
-(4.3 Figure 3, 5.1 item 3). A total_tcb_node_count that is not an unsigned
-integer does fail (4.3 Figure 3). This tool attests no node and no channel,
-so it prints no all_tcb_nodes_attested and none of the other EAR fields
-(4.4) that it does not compute.
+Revision 00 forms. Sequence 4 of GRASP's Claimant was issued against
+revision 00, which allowed a text alg with a hex val and spelled roles as
+hyphenated labels such as application-logic. By default those forms fail
+checks 6 and 7. --accept-revision-00-forms reads exactly those two forms as
+revision 00 did; the output then sets revision_00_forms_accepted and notes
+that a Verifier following revision 01 rejects the document. Any other
+spelling of a defined role fails in both modes. ``forms_read`` says which
+forms were read, in both modes.
+
+Reported, never failed (in ``notes``): a total_tcb_node_count that is absent
+or disagrees with the nodes counted (4.3 Figure 3, 5.1 item 3), because
+section 5.1 item 3 tells a Verifier to set a flag, not to reject. A
+total_tcb_node_count that is not an unsigned integer does fail (4.3
+Figure 3). This tool attests no node and no channel, so it prints no
+all_tcb_nodes_attested and none of the other EAR fields (4.4) that it does
+not compute.
 
 What "verified" covers (section 3.3). The appraisal reports a basis for each
 vector dimension in ``verification_basis_by_dimension`` (the name of section
@@ -72,6 +84,7 @@ then read as mechanically verified.
 Usage:
   grasp-tmif-evaluate ENDORSEMENT JWS (--jwk FILE | --jwks URL-or-FILE)
       [--previous JWS] [--chain PATH-or-URL --prefixes N,N] [--now RFC3339]
+      [--accept-revision-00-forms]
 
 ENDORSEMENT and JWS are each a local path or an https:// URL. Prints one JSON
 appraisal to stdout. Exit 0 on pass, 1 on fail, 2 on a usage or input error.
@@ -130,6 +143,11 @@ ROLES = (
     "opaque_data_payload", "untrusted_host", "federated_remote_service",
 )
 ROLE_UNDERSCORE, ROLE_HYPHEN, ROLE_OTHER = "underscore", "hyphen", "other"
+ROLE_OTHER_SPELLING = "other_spelling"  # a defined role in another casing or spelling (5.2)
+# The one switch that reads revision 00's two forms: a text alg with a hex val,
+# and a role spelled as a hyphenated label. It changes what is read, never the
+# tables: the tiers stay those of revision 01.
+ACCEPT_REVISION_00_SWITCH = "--accept-revision-00-forms"
 UNTRUSTED_HOST = "untrusted_host"  # outside the TCB, so not counted as a node (5.1 item 3)
 # What this tool never checks. Printed in every appraisal, so the limits travel
 # with the result and not only with the documentation.
@@ -276,27 +294,67 @@ def _read_text_digest(alg: str, val: object) -> dict:
     return _digest(FORM_TEXT_HEX, alg, bytes.fromhex(val), None)
 
 
-def read_digest(entry: object) -> dict:
-    """Reads one digest-entry and says which form it was in."""
-    if not isinstance(entry, dict):
-        return _digest(None, None, None, "a digest entry is not an object")
-    alg, val = entry.get("alg"), entry.get("val")
+def digest_form(entry: object) -> str | None:
+    """The form a digest entry is written in, whatever this run accepts."""
+    alg = entry.get("alg") if isinstance(entry, dict) else None
     if _plain_int(alg):
+        return FORM_COSE
+    return FORM_TEXT_HEX if isinstance(alg, str) else None
+
+
+def read_digest(entry: object, accept_revision_00_forms: bool) -> dict:
+    """Reads one digest-entry and says which form it was in. A text alg does
+    not match the schema of section 4.3 (Figure 3 types alg as int) and breaks
+    section 4.3.1, so it is a problem unless the revision 00 switch is on."""
+    form = digest_form(entry)
+    if form is None:
+        if not isinstance(entry, dict):
+            return _digest(None, None, None, "a digest entry is not an object")
+        return _digest(None, None, None, f"alg {entry.get('alg')!r} is neither a COSE integer nor a text name")
+    alg, val = entry.get("alg"), entry.get("val")
+    if form == FORM_COSE:
         return _read_cose_digest(alg, val)
-    if isinstance(alg, str):
-        return _read_text_digest(alg, val)
-    return _digest(None, None, None, f"alg {alg!r} is neither a COSE integer nor a text name")
+    if not accept_revision_00_forms:
+        return _digest(FORM_TEXT_HEX, alg, None, (
+            f"alg {alg!r} is not a COSE integer: the schema of section 4.3 (Figure 3) types alg as int, "
+            "and section 4.3.1 says alg MUST be an integer from the IANA COSE Algorithms registry and "
+            "val MUST be unpadded base64url. This is a revision 00 form, read only with "
+            f"{ACCEPT_REVISION_00_SWITCH}"
+        ))
+    return _read_text_digest(alg, val)
 
 
 def read_role(value: object) -> tuple[str | None, str]:
-    """(role, form) for a JSON component_role. The six roles of section 4.2.2
-    read in the underscore spelling or in sequence 4's hyphen spelling; any
-    other value, such as a private role URI, reads as ``other``."""
-    if isinstance(value, str) and value in ROLES:
+    """(role, form) for a JSON component_role. Section 4.2.2 spells the six
+    roles with underscores. ``hyphen`` is revision 00's lowercase label, which
+    sequence 4 of GRASP's Claimant uses. ``other_spelling`` is any other
+    casing or spelling of a defined role, which section 5.2 tells a Verifier
+    to reject. Anything else, such as a private role URI, is ``other``."""
+    if not isinstance(value, str):
+        return None, ROLE_OTHER
+    if value in ROLES:
         return value, ROLE_UNDERSCORE
-    if isinstance(value, str) and "_" not in value and value.replace("-", "_") in ROLES:
-        return value.replace("-", "_"), ROLE_HYPHEN
-    return None, ROLE_OTHER
+    folded = value.lower().replace("-", "_")
+    if folded not in ROLES:
+        return None, ROLE_OTHER
+    if value == value.lower() and "_" not in value:
+        return folded, ROLE_HYPHEN
+    return folded, ROLE_OTHER_SPELLING
+
+
+def role_reasons(cid: str, value: object, accept_revision_00_forms: bool) -> list[str]:
+    """Section 5.2: a Verifier MUST reject a defined role in another casing or
+    spelling. Only revision 00's hyphen spelling has a switch."""
+    role, form = read_role(value)
+    if form == ROLE_OTHER_SPELLING or (form == ROLE_HYPHEN and not accept_revision_00_forms):
+        reason = (
+            f"component {cid}: component_role {value!r} spells the defined role {role!r} another way, "
+            "and section 5.2 says a Verifier MUST reject that"
+        )
+        if form == ROLE_HYPHEN:
+            reason += f". This is a revision 00 form, read only with {ACCEPT_REVISION_00_SWITCH}"
+        return [reason]
+    return []
 
 
 # ---------------------------------------------------------------------------
@@ -419,12 +477,15 @@ def check_freshness(endorsement: dict, now: datetime) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Check 7: anti-rollback (4.3.1 supersedes and sequence_number)
+# Check 8: anti-rollback (4.3.1 supersedes and sequence_number)
 # ---------------------------------------------------------------------------
 
-def check_rollback(endorsement: dict, previous_doc: dict, previous_digest: bytes) -> tuple[str, list[str]]:
+def check_rollback(
+    endorsement: dict, previous_doc: dict, previous_digest: bytes, accept_revision_00_forms: bool,
+) -> tuple[str, list[str]]:
     """``previous_digest`` is the SHA-256 of the previous JWS file's bytes. A
-    supersedes entry names it in either digest form."""
+    supersedes entry names it in revision 01's form, or in revision 00's form
+    when the switch accepts that."""
     reasons: list[str] = []
     cur_seq = endorsement.get("sequence_number")
     prev_seq = previous_doc.get("sequence_number")
@@ -434,7 +495,7 @@ def check_rollback(endorsement: dict, previous_doc: dict, previous_digest: bytes
         )
     supersedes = endorsement.get("supersedes")
     names_previous = isinstance(supersedes, list) and any(
-        read_digest(entry)["digest"] == previous_digest for entry in supersedes
+        read_digest(entry, accept_revision_00_forms)["digest"] == previous_digest for entry in supersedes
     )
     if not names_previous:
         reasons.append(
@@ -571,7 +632,9 @@ def _root_status(read: dict, computed: set[bytes] | None) -> str:
     return "matched" if read["digest"] in computed else "unmatched"
 
 
-def check_references(cid: str, component: dict, computed: set[bytes] | None) -> tuple[list[dict], list[str], list[str]]:
+def check_references(
+    cid: str, component: dict, computed: set[bytes] | None, accept_revision_00_forms: bool,
+) -> tuple[list[dict], list[str], list[str]]:
     """Reads every reference measurement, and compares each SHA-256
     runtime_record_root with the roots re-derived from --chain (``computed``
     is None when no chain was given). Returns (roots, reasons, notes)."""
@@ -579,7 +642,7 @@ def check_references(cid: str, component: dict, computed: set[bytes] | None) -> 
     reasons: list[str] = []
     notes: list[str] = []
     for ref in component.get("reference_measurements") or []:
-        read = read_digest(ref)
+        read = read_digest(ref, accept_revision_00_forms)
         if read["problem"]:
             reasons.append(f"component {cid}: reference measurement: {read['problem']}")
         if not isinstance(ref, dict) or ref.get("measurement_source") != "runtime_record_root":
@@ -639,7 +702,9 @@ def tier_fields(vector: dict, tiers: tuple[int, int] | None) -> dict:
     )))
 
 
-def check_component(component: object, computed: set[bytes] | None) -> tuple[dict, list[str], list[str]]:
+def check_component(
+    component: object, computed: set[bytes] | None, accept_revision_00_forms: bool,
+) -> tuple[dict, list[str], list[str]]:
     if not isinstance(component, dict):
         return {"component_identifier": None}, ["a component entry is not an object"], []
 
@@ -648,13 +713,14 @@ def check_component(component: object, computed: set[bytes] | None) -> tuple[dic
     missing = [f for f in REQUIRED_COMPONENT if f not in component]
     if missing:
         reasons.append(f"component {cid}: missing required field(s) {', '.join(missing)}")
+    reasons += role_reasons(cid, component.get("component_role"), accept_revision_00_forms)
 
     raw_vector = component.get("transparency_vector")
     vector_problems = check_vector(raw_vector)
     reasons += [f"component {cid}: {problem}" for problem in vector_problems]
     vector_out = raw_vector if isinstance(raw_vector, dict) else {}
 
-    roots, root_reasons, notes = check_references(cid, component, computed)
+    roots, root_reasons, notes = check_references(cid, component, computed, accept_revision_00_forms)
     reasons += root_reasons
     tiers = None
     if not vector_problems:
@@ -739,25 +805,32 @@ def check_node_count(endorsement: dict, components: list) -> tuple[dict, list[st
 
 
 def role_notes(components_out: list[dict]) -> list[str]:
-    by_form: dict[str, list[str]] = {}
-    for comp in components_out:
-        if "component_role_form" in comp:
-            by_form.setdefault(comp["component_role_form"], []).append(str(comp.get("component_role")))
-    notes = []
-    if ROLE_HYPHEN in by_form:
-        notes.append(
-            f"{len(by_form[ROLE_HYPHEN])} component(s) spell component_role with hyphens "
-            f"({', '.join(sorted(set(by_form[ROLE_HYPHEN])))}), as sequence 4 of GRASP's Claimant does. "
-            "Revision 01 spells the six roles with underscores (section 4.2.2), and section 5.2 says a "
-            "Verifier MUST reject a defined role written in another spelling. This tool still reads the "
-            "hyphen form, so that earlier documents stay checkable"
-        )
-    if ROLE_OTHER in by_form:
-        notes.append(
-            f"{len(by_form[ROLE_OTHER])} component(s) name a role that is none of the six of section 4.2.2 "
-            f"({', '.join(sorted(set(by_form[ROLE_OTHER])))}); this tool applies no role rule to it"
-        )
-    return notes
+    others = sorted({
+        str(comp.get("component_role")) for comp in components_out if comp.get("component_role_form") == ROLE_OTHER
+    })
+    if not others:
+        return []
+    return [
+        f"{len(others)} role value(s) are none of the six of section 4.2.2 ({', '.join(others)}); "
+        "this tool applies no role rule to them"
+    ]
+
+
+def revision_00_note(forms: dict) -> str | None:
+    """When the switch accepted a revision 00 form, says which, and that a
+    Verifier following revision 01 rejects the document."""
+    accepted = []
+    if FORM_TEXT_HEX in forms["digest_entries"]:
+        accepted.append("digest entries with a text alg and a hex val")
+    if ROLE_HYPHEN in forms["component_roles"]:
+        accepted.append("roles spelled with hyphens")
+    if not accepted:
+        return None
+    return (
+        f"Revision 00 forms were accepted because {ACCEPT_REVISION_00_SWITCH} was given: "
+        f"{' and '.join(accepted)}. A Verifier that follows revision 01 rejects this document "
+        "(section 4.3, Figure 3, and section 4.3.1 for digest entries; section 5.2 for roles)"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -830,7 +903,7 @@ def load_chain_roots(source: str, prefixes: list[int]) -> dict[int, bytes]:
 # Orchestration
 # ---------------------------------------------------------------------------
 
-def read_supersedes(endorsement: dict) -> tuple[list[dict], list[str]]:
+def read_supersedes(endorsement: dict, accept_revision_00_forms: bool) -> tuple[list[dict], list[str]]:
     """Each supersedes entry with the digest form it was read in (4.3.1).
     Returns (entries, reasons)."""
     supersedes = endorsement.get("supersedes")
@@ -841,7 +914,7 @@ def read_supersedes(endorsement: dict) -> tuple[list[dict], list[str]]:
     entries: list[dict] = []
     reasons: list[str] = []
     for entry in supersedes:
-        read = read_digest(entry)
+        read = read_digest(entry, accept_revision_00_forms)
         if read["problem"]:
             reasons.append(f"supersedes: {read['problem']}")
         fields = entry if isinstance(entry, dict) else {}
@@ -849,7 +922,9 @@ def read_supersedes(endorsement: dict) -> tuple[list[dict], list[str]]:
     return entries, reasons
 
 
-def appraise_components(endorsement: dict, chain_roots: dict[int, bytes] | None) -> tuple[list[dict], dict, list[str], list[str]]:
+def appraise_components(
+    endorsement: dict, chain_roots: dict[int, bytes] | None, accept_revision_00_forms: bool,
+) -> tuple[list[dict], dict, list[str], list[str]]:
     """Every component, then the TCB node count across them. Returns
     (components, node count, reasons, notes)."""
     reasons: list[str] = []
@@ -861,7 +936,7 @@ def appraise_components(endorsement: dict, chain_roots: dict[int, bytes] | None)
     computed = set(chain_roots.values()) if chain_roots is not None else None
     components_out: list[dict] = []
     for component in components:
-        comp_out, comp_reasons, comp_notes = check_component(component, computed)
+        comp_out, comp_reasons, comp_notes = check_component(component, computed, accept_revision_00_forms)
         components_out.append(comp_out)
         reasons += comp_reasons
         notes += comp_notes
@@ -869,10 +944,20 @@ def appraise_components(endorsement: dict, chain_roots: dict[int, bytes] | None)
     return components_out, node_count, reasons + node_reasons, role_notes(components_out) + notes + node_notes
 
 
-def forms_read(supersedes_out: list[dict], components_out: list[dict]) -> dict:
-    """The digest forms and role spellings this appraisal read."""
-    digests = {entry["digest_form"] for entry in supersedes_out}
-    digests |= {root["digest_form"] for comp in components_out for root in comp.get("runtime_record_roots", [])}
+def _digest_entries(endorsement: dict) -> list:
+    """supersedes and every component's reference_measurements."""
+    entries = list(endorsement.get("supersedes") or []) if isinstance(endorsement.get("supersedes"), list) else []
+    components = endorsement.get("components") if isinstance(endorsement.get("components"), list) else []
+    for comp in components:
+        refs = comp.get("reference_measurements") if isinstance(comp, dict) else None
+        entries += refs if isinstance(refs, list) else []
+    return entries
+
+
+def forms_read(endorsement: dict, components_out: list[dict]) -> dict:
+    """The digest forms and role spellings in the document, whatever this run
+    accepts, so the output says which forms were read in both modes."""
+    digests = {digest_form(entry) for entry in _digest_entries(endorsement)}
     roles = {comp["component_role_form"] for comp in components_out if "component_role_form" in comp}
     return {"digest_entries": sorted(form for form in digests if form), "component_roles": sorted(roles)}
 
@@ -892,8 +977,10 @@ def appraise(
     previous_digest: bytes | None,
     chain_roots: dict[int, bytes] | None,
     now: datetime,
+    accept_revision_00_forms: bool,
 ) -> dict:
-    """``chain_roots`` is None when no --chain was given."""
+    """``chain_roots`` is None when no --chain was given.
+    ``accept_revision_00_forms`` is the --accept-revision-00-forms switch."""
     reasons: list[str] = []
 
     sig = verify_signature(raw_json, header_b64, payload_b64, sig_b64, header, key_candidate)
@@ -912,18 +999,25 @@ def appraise(
         if bits < 64:
             reasons.append(f"nonce carries fewer than 64 bits (~{bits})")
 
-    supersedes_out, supersedes_reasons = read_supersedes(endorsement)
+    supersedes_out, supersedes_reasons = read_supersedes(endorsement, accept_revision_00_forms)
     reasons += supersedes_reasons
 
     if previous_doc is not None:
         assert previous_digest is not None
-        rollback_status, rollback_reasons = check_rollback(endorsement, previous_doc, previous_digest)
+        rollback_status, rollback_reasons = check_rollback(
+            endorsement, previous_doc, previous_digest, accept_revision_00_forms,
+        )
         reasons += [f"rollback: {r}" for r in rollback_reasons]
     else:
         rollback_status = "skipped"
 
-    components_out, node_count, comp_reasons, notes = appraise_components(endorsement, chain_roots)
+    components_out, node_count, comp_reasons, notes = appraise_components(
+        endorsement, chain_roots, accept_revision_00_forms,
+    )
     reasons += comp_reasons
+    forms = forms_read(endorsement, components_out)
+    accepted_note = revision_00_note(forms) if accept_revision_00_forms else None
+    notes += [accepted_note] if accepted_note else []
 
     if reasons:
         # A failed appraisal establishes nothing, so no component keeps a
@@ -951,7 +1045,8 @@ def appraise(
         "rollback": rollback_status,
         "supersedes": supersedes_out,
         "total_tcb_node_count": node_count,
-        "forms_read": forms_read(supersedes_out, components_out),
+        "forms_read": forms,
+        "revision_00_forms_accepted": accepted_note is not None,
         "components": components_out,
         "notes": notes,
         "not_checked": list(NOT_CHECKED),
@@ -988,6 +1083,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--chain", help="the public runtime-record chain (JSONL) — a local path or an https:// URL")
     parser.add_argument("--prefixes", help="comma-separated row counts to recompute roots at, e.g. 501,3996")
     parser.add_argument("--now", help="RFC3339 timestamp to use as the clock (default: the real UTC time)")
+    parser.add_argument(
+        ACCEPT_REVISION_00_SWITCH, action="store_true",
+        help="also read revision 00's two forms, a text alg with a hex val and a hyphenated role, "
+             "and say so in the output; by default they fail",
+    )
     return parser.parse_args(argv)
 
 
@@ -1038,6 +1138,7 @@ def main(argv: list[str] | None = None) -> int:
         previous_digest=previous_digest,
         chain_roots=chain_roots,
         now=now,
+        accept_revision_00_forms=args.accept_revision_00_forms,
     )
     print(json.dumps(result, indent=2))
     return 0 if result["verdict"] == "pass" else 1
