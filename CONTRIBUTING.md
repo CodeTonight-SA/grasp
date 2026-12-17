@@ -41,11 +41,12 @@ header, byte-for-byte:
 
 (YAML and Markdown files do not carry the header.)
 
-The exceptions are two stand-alone tools: the receipt verifier,
-`tools/grasp-verify-receipt`, and the TMIF endorsement evaluator,
-`tools/grasp-tmif-evaluate` — both **Apache-2.0** (see
-`LICENSES/Apache-2.0.txt`). A contribution to either file is licensed under
-Apache-2.0. The TMIF test vectors in `docs/tmif/vectors/` are Apache-2.0 as
+The exceptions are three stand-alone tools: the receipt verifier,
+`tools/grasp-verify-receipt`, the TMIF endorsement evaluator,
+`tools/grasp-tmif-evaluate`, and the AMEP verdict check,
+`tools/grasp-amep-verdict-check` -- all **Apache-2.0** (see
+`LICENSES/Apache-2.0.txt`). A contribution to any of these files is licensed
+under Apache-2.0. The TMIF test vectors in `docs/tmif/vectors/` are Apache-2.0 as
 well; that folder's README says so, because its data files carry no header.
 The SPDX header after the file's shebang line is the authoritative
 marker of its licence:
