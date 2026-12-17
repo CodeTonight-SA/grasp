@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--accept-revision-00-forms`, which says so in the output. `dimension_basis` is
   renamed `verification_basis_by_dimension` (§4.4), and `verification_basis`
   now covers the dimensions of both tiers (§3.3).
+  Nested submodules are appraised like components and reported under `submodules` (§4.3, §5.1 item 3), and every appraisal lists its two `readings`.
 
 - **Sequence 5 of the TMIF Claimant is signed and replaces sequence 4.** It is
   written for revision 01 (issued 2026-12-17, valid until 2027-03-17) and

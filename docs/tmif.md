@@ -241,6 +241,14 @@ document with more than one TCB node, or disagrees with its own count
 `all_tcb_nodes_attested`, because it attests no node. It prints no other EAR
 field of §4.4 that it does not compute.
 
+Nested submodules (§4.3, Figure 3) are appraised exactly like components, to eight levels below the top, and each result is reported under `submodules` in its parent's, as §5.1 item 3 asks a Verifier to walk them all.
+
+Every appraisal also lists, in `readings`, two readings of the draft that its
+results depend on. Table 2 tier 1 is derived when a component names a
+`runtime_record_root`; the Evaluator does not check that the root is logged
+(§3.2, Table 2). Each component or submodule, except one whose role is
+`untrusted_host`, counts as one TCB node (§5.1 item 3).
+
 The appraisal reports a basis **for each vector dimension**, in
 `verification_basis_by_dimension`, the name §4.4 gives it. §3.3 of the draft
 separates a self-asserted claim from a mechanically demonstrable one, and
