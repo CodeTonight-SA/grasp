@@ -52,6 +52,12 @@ that a Verifier following revision 01 rejects the document. Any other
 spelling of a defined role fails in both modes. ``forms_read`` says which
 forms were read, in both modes.
 
+Submodules. Every nested submodule (4.3, Figure 3) is appraised exactly as a
+component, as section 5.1 item 3 requires a Verifier to walk them all, to
+MAX_SUBMODULE_DEPTH levels; each result nests under ``submodules`` in its
+parent's, and its reasons and notes name it. ``readings`` lists the two
+readings of the draft that every result depends on.
+
 Reported, never failed (in ``notes``): a total_tcb_node_count that is absent
 or disagrees with the nodes counted (4.3 Figure 3, 5.1 item 3), because
 section 5.1 item 3 tells a Verifier to set a flag, not to reject. A
@@ -149,6 +155,17 @@ ROLE_OTHER_SPELLING = "other_spelling"  # a defined role in another casing or sp
 # tables: the tiers stay those of revision 01.
 ACCEPT_REVISION_00_SWITCH = "--accept-revision-00-forms"
 UNTRUSTED_HOST = "untrusted_host"  # outside the TCB, so not counted as a node (5.1 item 3)
+# How many levels of submodules below a top-level component this tool walks
+# and appraises (4.3, Figure 3; 5.1 item 3). Deeper nesting fails with a reason.
+MAX_SUBMODULE_DEPTH = 8
+# Two readings of the draft that every result depends on. Printed in every
+# appraisal, so they travel with the result and not only with the docstrings.
+READINGS = (
+    "Table 2 tier 1 (section 3.2, Table 2) is derived when a component names a runtime_record_root; "
+    "this tool does not check that the root is logged.",
+    "Each component or submodule, except one whose role is untrusted_host, counts as one TCB node "
+    "(section 5.1 item 3).",
+)
 # What this tool never checks. Printed in every appraisal, so the limits travel
 # with the result and not only with the documentation.
 NOT_CHECKED = (
@@ -342,13 +359,13 @@ def read_role(value: object) -> tuple[str | None, str]:
     return folded, ROLE_OTHER_SPELLING
 
 
-def role_reasons(cid: str, value: object, accept_revision_00_forms: bool) -> list[str]:
+def role_reasons(label: str, value: object, accept_revision_00_forms: bool) -> list[str]:
     """Section 5.2: a Verifier MUST reject a defined role in another casing or
     spelling. Only revision 00's hyphen spelling has a switch."""
     role, form = read_role(value)
     if form == ROLE_OTHER_SPELLING or (form == ROLE_HYPHEN and not accept_revision_00_forms):
         reason = (
-            f"component {cid}: component_role {value!r} spells the defined role {role!r} another way, "
+            f"{label}: component_role {value!r} spells the defined role {role!r} another way, "
             "and section 5.2 says a Verifier MUST reject that"
         )
         if form == ROLE_HYPHEN:
@@ -633,7 +650,7 @@ def _root_status(read: dict, computed: set[bytes] | None) -> str:
 
 
 def check_references(
-    cid: str, component: dict, computed: set[bytes] | None, accept_revision_00_forms: bool,
+    label: str, component: dict, computed: set[bytes] | None, accept_revision_00_forms: bool,
 ) -> tuple[list[dict], list[str], list[str]]:
     """Reads every reference measurement, and compares each SHA-256
     runtime_record_root with the roots re-derived from --chain (``computed``
@@ -644,22 +661,22 @@ def check_references(
     for ref in component.get("reference_measurements") or []:
         read = read_digest(ref, accept_revision_00_forms)
         if read["problem"]:
-            reasons.append(f"component {cid}: reference measurement: {read['problem']}")
+            reasons.append(f"{label}: reference measurement: {read['problem']}")
         if not isinstance(ref, dict) or ref.get("measurement_source") != "runtime_record_root":
             continue
         status = _root_status(read, computed)
         if status == "unmatched":
-            reasons.append(f"component {cid}: runtime_record_root {ref.get('val')} did not re-derive from --chain")
+            reasons.append(f"{label}: runtime_record_root {ref.get('val')} did not re-derive from --chain")
         if status == "unsupported_algorithm":
             notes.append(
-                f"component {cid}: a runtime_record_root uses {read['algorithm']}; this tool computes "
+                f"{label}: a runtime_record_root uses {read['algorithm']}; this tool computes "
                 "SHA-256 roots only, so it did not compare that root"
             )
         roots.append({"alg": ref.get("alg"), "val": ref.get("val"), "digest_form": read["form"], "status": status})
     return roots, reasons, notes
 
 
-def _stated_tier_reasons(cid: str, component: dict, tiers: tuple[int, int] | None) -> list[str]:
+def _stated_tier_reasons(label: str, component: dict, tiers: tuple[int, int] | None) -> list[str]:
     if tiers is None:
         return []
     reasons = []
@@ -669,7 +686,7 @@ def _stated_tier_reasons(cid: str, component: dict, tiers: tuple[int, int] | Non
         stated = component.get(field)
         if stated is not None and not (_plain_int(stated) and stated == computed):
             reasons.append(
-                f"component {cid}: stated {field} {stated!r} disagrees with the computed "
+                f"{label}: stated {field} {stated!r} disagrees with the computed "
                 f"{names[computed]} ({computed}) — the computed value is never overridden by the claim"
             )
     return reasons
@@ -704,36 +721,44 @@ def tier_fields(vector: dict, tiers: tuple[int, int] | None) -> dict:
 
 def check_component(
     component: object, computed: set[bytes] | None, accept_revision_00_forms: bool,
+    depth: int = 0, parent_label: str | None = None,
 ) -> tuple[dict, list[str], list[str]]:
+    """Appraises one component, or one nested submodule at ``depth`` levels
+    below a component. Every reason and note names it by its label."""
     if not isinstance(component, dict):
-        return {"component_identifier": None}, ["a component entry is not an object"], []
+        where = f"a submodule of {parent_label}" if parent_label else "a component entry"
+        return {"component_identifier": None}, [f"{where} is not an object"], []
 
     cid = component.get("component_identifier", "<unidentified component>")
+    label = f"submodule {cid} of {parent_label}" if parent_label else f"component {cid}"
     reasons: list[str] = []
     missing = [f for f in REQUIRED_COMPONENT if f not in component]
     if missing:
-        reasons.append(f"component {cid}: missing required field(s) {', '.join(missing)}")
-    reasons += role_reasons(cid, component.get("component_role"), accept_revision_00_forms)
+        reasons.append(f"{label}: missing required field(s) {', '.join(missing)}")
+    reasons += role_reasons(label, component.get("component_role"), accept_revision_00_forms)
 
     raw_vector = component.get("transparency_vector")
     vector_problems = check_vector(raw_vector)
-    reasons += [f"component {cid}: {problem}" for problem in vector_problems]
+    reasons += [f"{label}: {problem}" for problem in vector_problems]
     vector_out = raw_vector if isinstance(raw_vector, dict) else {}
 
-    roots, root_reasons, notes = check_references(cid, component, computed, accept_revision_00_forms)
+    roots, root_reasons, notes = check_references(label, component, computed, accept_revision_00_forms)
     reasons += root_reasons
     tiers = None
     if not vector_problems:
         tiers = (derive_tier(vector_out), derive_record_replay_tier(vector_out, bool(roots)))
-    reasons += _stated_tier_reasons(cid, component, tiers)
+    reasons += _stated_tier_reasons(label, component, tiers)
 
     replayed = bool(roots) and all(root["status"] == "matched" for root in roots)
     per_dimension = dimension_basis(vector_out, replayed)
     fields = tier_fields(vector_out, tiers)
     relied_on = fields["basis_dimensions"] or []
     _, role_form = read_role(component.get("component_role"))
+    submodules, sub_reasons, sub_notes = check_submodules(
+        component, computed, accept_revision_00_forms, depth, label,
+    )
 
-    return {
+    result = {
         "component_identifier": cid,
         "component_version": component.get("component_version"),
         "component_role": component.get("component_role"),
@@ -746,7 +771,58 @@ def check_component(
         "verification_basis_by_dimension": per_dimension,
         "verification_basis": weakest_basis([per_dimension[dim] for dim in relied_on]),
         "runtime_record_roots": roots,
-    }, reasons, notes
+    }
+    if submodules is not None:
+        result["submodules"] = submodules
+    return result, reasons + sub_reasons, notes + sub_notes
+
+
+def check_submodules(
+    component: dict, computed: set[bytes] | None, accept_revision_00_forms: bool, depth: int, label: str,
+) -> tuple[list[dict] | None, list[str], list[str]]:
+    """Section 4.3 (Figure 3) lets a component nest submodules, and section
+    5.1 item 3 says a Verifier MUST walk all of them. Each is appraised
+    exactly as a component, to MAX_SUBMODULE_DEPTH levels below the top.
+    Returns (results, or None when the component has none; reasons; notes)."""
+    if "submodules" not in component:
+        return None, [], []
+    submodules = component["submodules"]
+    if not isinstance(submodules, list):
+        return [], [f"{label}: submodules is present but is not a list"], []
+    if depth >= MAX_SUBMODULE_DEPTH:
+        return [], [
+            f"{label}: its submodules nest deeper than MAX_SUBMODULE_DEPTH ({MAX_SUBMODULE_DEPTH}) "
+            "levels, which this tool does not appraise"
+        ], []
+    results: list[dict] = []
+    reasons: list[str] = []
+    notes: list[str] = []
+    for submodule in submodules:
+        result, sub_reasons, sub_notes = check_component(
+            submodule, computed, accept_revision_00_forms, depth + 1, label,
+        )
+        results.append(result)
+        reasons += sub_reasons
+        notes += sub_notes
+    return results, reasons, notes
+
+
+def walk_results(components_out: list[dict]):
+    """Every component result and, below it, every nested submodule result."""
+    for result in components_out:
+        yield result
+        yield from walk_results(result.get("submodules") or [])
+
+
+def iter_nodes(components: object, depth: int = 0):
+    """Every component and nested submodule in the document that is a JSON
+    object, to MAX_SUBMODULE_DEPTH levels below the top."""
+    for node in components if isinstance(components, list) else []:
+        if not isinstance(node, dict):
+            continue
+        yield node
+        if depth < MAX_SUBMODULE_DEPTH:
+            yield from iter_nodes(node.get("submodules"), depth + 1)
 
 
 # ---------------------------------------------------------------------------
@@ -759,15 +835,10 @@ def count_tcb_nodes(components: list) -> tuple[int, bool]:
     whether any submodule exists)."""
     seen: set[str] = set()
     count, nested = 0, False
-    stack = list(components)
-    while stack:
-        node = stack.pop()
-        if not isinstance(node, dict):
-            continue
+    for node in iter_nodes(components):
         submodules = node.get("submodules")
         if isinstance(submodules, list) and submodules:
             nested = True
-            stack.extend(submodules)
         node_id = node.get("component_identifier")
         if read_role(node.get("component_role"))[0] == UNTRUSTED_HOST or node_id in seen:
             continue
@@ -806,7 +877,8 @@ def check_node_count(endorsement: dict, components: list) -> tuple[dict, list[st
 
 def role_notes(components_out: list[dict]) -> list[str]:
     others = sorted({
-        str(comp.get("component_role")) for comp in components_out if comp.get("component_role_form") == ROLE_OTHER
+        str(comp.get("component_role")) for comp in walk_results(components_out)
+        if comp.get("component_role_form") == ROLE_OTHER
     })
     if not others:
         return []
@@ -945,20 +1017,21 @@ def appraise_components(
 
 
 def _digest_entries(endorsement: dict) -> list:
-    """supersedes and every component's reference_measurements."""
+    """supersedes and the reference_measurements of every component and
+    nested submodule."""
     entries = list(endorsement.get("supersedes") or []) if isinstance(endorsement.get("supersedes"), list) else []
-    components = endorsement.get("components") if isinstance(endorsement.get("components"), list) else []
-    for comp in components:
-        refs = comp.get("reference_measurements") if isinstance(comp, dict) else None
+    for node in iter_nodes(endorsement.get("components")):
+        refs = node.get("reference_measurements")
         entries += refs if isinstance(refs, list) else []
     return entries
 
 
 def forms_read(endorsement: dict, components_out: list[dict]) -> dict:
-    """The digest forms and role spellings in the document, whatever this run
-    accepts, so the output says which forms were read in both modes."""
+    """The digest forms and role spellings in the document, nested submodules
+    included, whatever this run accepts, so the output says which forms were
+    read in both modes."""
     digests = {digest_form(entry) for entry in _digest_entries(endorsement)}
-    roles = {comp["component_role_form"] for comp in components_out if "component_role_form" in comp}
+    roles = {comp["component_role_form"] for comp in walk_results(components_out) if "component_role_form" in comp}
     return {"digest_entries": sorted(form for form in digests if form), "component_roles": sorted(roles)}
 
 
@@ -1023,7 +1096,7 @@ def appraise(
         # A failed appraisal establishes nothing, so no component keeps a
         # basis (section 3.3). The per-root statuses stay: they are
         # measurements.
-        for comp_out in components_out:
+        for comp_out in walk_results(components_out):
             if "verification_basis" in comp_out:
                 comp_out["verification_basis"] = NOT_APPRAISED
                 comp_out["verification_basis_by_dimension"] = {dim: NOT_APPRAISED for dim in DIMENSIONS}
@@ -1049,6 +1122,7 @@ def appraise(
         "revision_00_forms_accepted": accepted_note is not None,
         "components": components_out,
         "notes": notes,
+        "readings": list(READINGS),
         "not_checked": list(NOT_CHECKED),
         "verdict": "pass" if not reasons else "fail",
         "reasons": reasons,

@@ -52,8 +52,8 @@ TOOL = ROOT / "tools" / "grasp-tmif-evaluate"
 # written for revision 00, is kept in docs/tmif/superseded/.
 LIVE_JSON = ROOT / "docs" / "tmif" / "grasp-tmif-claimant.json"
 LIVE_JWS = ROOT / "docs" / "tmif" / "grasp-tmif-claimant.jws"
-REAL_JSON = ROOT / "docs" / "tmif" / "superseded" / "grasp-tmif-claimant-seq4.json"
-REAL_JWS = ROOT / "docs" / "tmif" / "superseded" / "grasp-tmif-claimant-seq4.jws"
+SUPERSEDED_SEQ4_JSON = ROOT / "docs" / "tmif" / "superseded" / "grasp-tmif-claimant-seq4.json"
+SUPERSEDED_SEQ4_JWS = ROOT / "docs" / "tmif" / "superseded" / "grasp-tmif-claimant-seq4.jws"
 REAL_JWK = ROOT / "docs" / "tmif" / "claimant-public-key.jwk.json"
 
 KID = "test-key-2026"
@@ -188,13 +188,13 @@ def _base_doc(**overrides) -> dict:
 # 1. The published Claimant
 # ---------------------------------------------------------------------------
 
-def test_published_claimant_passes():
+def test_superseded_sequence_4_derives_l2_and_replay_tier_2_with_the_switch():
     """The superseded sequence 4 verifies end to end with the revision 00
     switch, because it was issued against revision 00. --now is pinned
     inside its validity window so this never breaks on 2027-03-02, when
     sequence 4 expires."""
     result, code = _appraise(
-        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
+        str(SUPERSEDED_SEQ4_JSON), str(SUPERSEDED_SEQ4_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
     )
     assert code == 0
     assert result["verdict"] == "pass"
@@ -213,12 +213,12 @@ def test_published_claimant_passes():
     assert all(c["stated_record_replay_tier"] is None for c in result["components"])
 
 
-def test_published_claimant_without_a_chain_is_all_declared():
+def test_superseded_sequence_4_without_a_chain_is_all_declared():
     """No --chain here (no network), so nothing is replayed: every dimension
     of every component is a declaration, and the appraisal says what the tool
     never checks."""
     result, _ = _appraise(
-        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
+        str(SUPERSEDED_SEQ4_JSON), str(SUPERSEDED_SEQ4_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
     )
     assert {c["verification_basis"] for c in result["components"]} == {"self_asserted"}
     assert {
@@ -234,13 +234,13 @@ def test_published_claimant_without_a_chain_is_all_declared():
     assert chain["basis_dimensions"] == [_LG, _VIS, _TIM, _REP]
 
 
-def test_published_claimant_passes_with_the_switch_and_says_so():
+def test_superseded_sequence_4_passes_with_the_switch_and_says_so():
     """Sequence 4 predates revision 01: text-name hex digests and hyphenated
     roles, and no total_tcb_node_count. With the switch it passes, and the
     appraisal says that revision 00 forms were accepted, that a revision 01
     Verifier rejects the document, and that the node count is absent."""
     result, code = _appraise(
-        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
+        str(SUPERSEDED_SEQ4_JSON), str(SUPERSEDED_SEQ4_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z", ACCEPT,
     )
     assert code == 0
     assert result["revision_00_forms_accepted"] is True
@@ -254,12 +254,12 @@ def test_published_claimant_passes_with_the_switch_and_says_so():
     )
 
 
-def test_published_claimant_fails_by_default_with_both_reasons():
+def test_superseded_sequence_4_fails_by_default_with_both_reasons():
     """Without the switch the tool follows revision 01, so sequence 4 fails:
     its roles break section 5.2 and its digest entries break sections 4.3 and
     4.3.1. forms_read still says what was read, and nothing was accepted."""
     result, code = _appraise(
-        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
+        str(SUPERSEDED_SEQ4_JSON), str(SUPERSEDED_SEQ4_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
     )
     assert (code, result["verdict"]) == (1, "fail")
     assert result["revision_00_forms_accepted"] is False
@@ -276,7 +276,7 @@ def _appraise_live(*extra: str) -> tuple[dict, int]:
     set to the superseded sequence 4. The clock is pinned inside sequence 5's
     validity, 2026-12-17T01:27:50Z to 2027-03-17T01:27:50Z."""
     return _appraise(
-        str(LIVE_JSON), str(LIVE_JWS), "--jwk", str(REAL_JWK), "--previous", str(REAL_JWS),
+        str(LIVE_JSON), str(LIVE_JWS), "--jwk", str(REAL_JWK), "--previous", str(SUPERSEDED_SEQ4_JWS),
         "--now", "2026-12-18T00:00:00Z", *extra,
     )
 
@@ -861,6 +861,129 @@ def test_total_tcb_node_count_is_said_plainly(tmp_path, keypair, jwk_path, decla
     said = any(note.startswith("total_tcb_node_count") for note in result["notes"])
     assert said is (status in ("absent", "disagrees"))
     assert "all_tcb_nodes_attested" not in json.dumps({k: v for k, v in result.items() if k != "notes"})
+
+
+def test_every_appraisal_states_its_two_readings(tmp_path, keypair, jwk_path):
+    """Two readings of the draft travel in the output, each citing its
+    section: how Table 2 tier 1 is derived, and what counts as a TCB node."""
+    key, _ = keypair
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _base_doc(), key, KID)
+
+    result, _ = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    tier_1, node = result["readings"]
+    assert "section 3.2, Table 2" in tier_1 and "does not check that the root is logged" in tier_1
+    assert "untrusted_host" in node and "section 5.1 item 3" in node
+
+
+# ---------------------------------------------------------------------------
+# Nested submodules (section 4.3, Figure 3; section 5.1 item 3)
+# ---------------------------------------------------------------------------
+
+SUB = "submodule urn:test:component:a-sub of component urn:test:component:a"
+
+
+def _nested_doc(**sub_fields) -> dict:
+    """The base document with one submodule nested in its component."""
+    doc = _base_doc()
+    sub = copy.deepcopy(doc["components"][0])
+    sub["component_identifier"] = "urn:test:component:a-sub"
+    sub.update(copy.deepcopy(sub_fields))
+    doc["components"][0]["submodules"] = [sub]
+    return doc
+
+
+def _deep_doc(levels: int) -> dict:
+    """The base document with ``levels`` submodules, each nested in the last."""
+    doc = _base_doc()
+    node = doc["components"][0]
+    for level in range(1, levels + 1):
+        sub = copy.deepcopy(_base_doc()["components"][0])
+        sub["component_identifier"] = f"urn:test:component:level-{level}"
+        node["submodules"] = [sub]
+        node = sub
+    return doc
+
+
+@pytest.mark.parametrize("sub_fields,form_key,form", [
+    ({"component_role": "application-logic"}, "component_roles", "hyphen"),
+    ({"reference_measurements": [{"alg": "sha-256", "val": "22" * 32, "measurement_source": "runtime_record_root"}]},
+     "digest_entries", TEXT_HEX),
+], ids=["hyphen-role", "text-alg"])
+def test_revision_00_form_in_a_submodule_fails_by_default(tmp_path, keypair, jwk_path, sub_fields, form_key, form):
+    """A revision 00 form inside a submodule fails by default, with a reason
+    that names the submodule, and passes with the switch, as at the top."""
+    key, _ = keypair
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _nested_doc(**sub_fields), key, KID)
+
+    strict, strict_code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    switched, switched_code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW, ACCEPT)
+    assert (strict_code, switched_code) == (1, 0), switched["reasons"]
+    assert any(r.startswith(SUB + ":") and ACCEPT in r for r in strict["reasons"])
+    assert form in strict["forms_read"][form_key]
+    assert switched["revision_00_forms_accepted"] is True
+
+
+@pytest.mark.parametrize("sub_fields,fault", [
+    ({"transparency_vector": {_LG: 3, _VIS: 1, _TIM: 0, _REP: 0, _RIG: 0}}, "is not an integer in"),
+    ({"derived_tier": 5}, "stated derived_tier 5 disagrees"),
+], ids=["out-of-range-vector", "stated-tier-disagrees"])
+def test_a_fault_in_a_submodule_fails_and_names_it(tmp_path, keypair, jwk_path, sub_fields, fault):
+    key, _ = keypair
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _nested_doc(**sub_fields), key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 1
+    assert any(r.startswith(SUB + ":") and fault in r for r in result["reasons"])
+    assert result["components"][0]["submodules"][0]["verification_basis"] == "not_appraised"
+
+
+def test_a_clean_submodule_passes_and_reports_its_own_tiers(tmp_path, keypair, jwk_path):
+    """The submodule's tiers and basis are its own, nested under submodules;
+    the parent keeps its own, and both count as TCB nodes."""
+    key, _ = keypair
+    vector = dict(zip((_LG, _VIS, _TIM, _REP, _RIG), (2, 3, 3, 3, 1)))
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _nested_doc(transparency_vector=vector), key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 0, result["reasons"]
+    parent = result["components"][0]
+    sub = parent["submodules"][0]
+    assert (sub["component_identifier"], sub["derived_tier_name"], sub["record_replay_tier"]) == (
+        "urn:test:component:a-sub", "L2", 2,
+    )
+    assert (sub["basis_dimensions"], sub["verification_basis"]) == ([_LG, _VIS, _TIM, _REP], "self_asserted")
+    assert parent["derived_tier_name"] == "L1a"
+    assert result["total_tcb_node_count"]["counted"] == 2
+
+
+@pytest.mark.parametrize("case,fault", [
+    ("not-a-list", "submodules is present but is not a list"),
+    ("not-an-object", "a submodule of component urn:test:component:a is not an object"),
+    ("too-deep", "nest deeper than MAX_SUBMODULE_DEPTH (8)"),
+])
+def test_submodule_shape_guards_fail_with_a_reason(tmp_path, keypair, jwk_path, case, fault):
+    """A malformed or too deep nesting is a reason in the JSON, never a crash."""
+    key, _ = keypair
+    doc = _deep_doc(9) if case == "too-deep" else _base_doc()
+    if case == "not-a-list":
+        doc["components"][0]["submodules"] = {"component_identifier": "urn:test:component:x"}
+    if case == "not-an-object":
+        doc["components"][0]["submodules"] = ["urn:test:component:x"]
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 1
+    assert any(fault in r for r in result["reasons"])
+
+
+def test_nesting_at_the_depth_bound_is_appraised(tmp_path, keypair, jwk_path):
+    """Control for the bound: eight levels below the top are appraised."""
+    key, _ = keypair
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _deep_doc(8), key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 0, result["reasons"]
+    assert result["total_tcb_node_count"]["counted"] == 9
 
 
 # ---------------------------------------------------------------------------
