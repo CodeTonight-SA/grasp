@@ -82,6 +82,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`tools/grasp-amep-verdict-check` (Apache-2.0) and
+  `docs/amep-verdict-examples.md`: two signed AMEP verdicts as worked
+  examples, with a stand-alone check of their signature and bindings.** On
+  issue 48 Staford Titus (AMEP) posted two verdicts, d1 (`preserved`) and d2
+  (`violated`), as possible roots for a GRASP record. The page pins his eight
+  files by SHA-256 at AMEP commit `962f932`, shows the tool's output for each,
+  and labels both "example, not an anchor: signature valid under a published
+  test key, so the signer is not identified; packet and key set bound; verdict
+  not re-derived". The tool checks the root id, every Ed25519 signature over
+  the DSSE pre-authentication encoding, and that the statement names this
+  packet and this key set, and every output ends with what it does not check.
+  Its tests include the opposite-verdict control: a statement with the
+  opposite verdict, signed with the same key, passes the same checks, and only
+  the root id differs. No AMEP file is copied here, and GRASP admits no new
+  kind of root.
+
 - **`docs/tmif.md` names an outside replay of the public decision chain, the
   first that anyone has reported to us.** On 15 December 2026 Staford Titus
   (AMEP) re-derived both record roots that the Claimant names with his own
