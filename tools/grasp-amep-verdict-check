@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2026 CodeTonight (Pty) Ltd
+"""grasp-amep-verdict-check — check the signature and the bindings of an AMEP verdict.
+
+An AMEP verdict is a DSSE envelope around an in-toto statement. The statement
+names a packet of evidence, a key set and an outcome. This tool reads the four
+published files of one case and checks, from those bytes alone:
+
+  0. ROOT ID     amep:sha256: followed by the SHA-256 of the DSSE payload, the
+                 exact bytes of the signed statement.
+  1. SIGNATURE   every signature in the envelope is an Ed25519 signature over
+                 the DSSE pre-authentication encoding, under the key that
+                 reviewer-key.json gives for its keyid. A signature may be
+                 written in base64 or as 128 hex characters. An envelope with
+                 no signature fails.
+  2. BINDING     the statement names this packet (the SHA-256 of the bytes of
+                 packet.json) and this key set (the SHA-256 of keys.json in
+                 RFC 8785 form, written here and not taken from AMEP).
+
+It also reports whether the payload is itself in RFC 8785 form. That report
+does not change the exit code.
+
+What it does not check, and says so in every output: that the verdict follows
+from the packet (that needs an AMEP verifier), who holds the signing key, and
+whether that key is a published test key. A pass shows that these bytes were
+signed with the key that reviewer-key.json gives, and that the statement names
+this packet and this key set. It does not show who holds that key, and it does
+not show that the verdict is right. Worked examples, with their limits, are in
+docs/amep-verdict-examples.md.
+
+Python standard library plus the ``cryptography`` package. No GRASP code, no
+AMEP code and no network.
+
+Usage:
+  grasp-amep-verdict-check DIR [--json]
+
+DIR holds packet.json, keys.json, reviewer-key.json and verdict.dsse.json.
+Exit 0 when checks 1 and 2 pass and 1 when either fails. Exit 2 when the input
+cannot be used: a missing file, a file that is not JSON, a field of the wrong
+shape, a number in keys.json that this tool's RFC 8785 rule does not cover, or
+no ``cryptography`` package. An exit 2 prints one line on stderr and nothing on
+stdout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+try:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+except ImportError:  # check() turns this into exit 2, never a traceback
+    InvalidSignature = Ed25519PublicKey = None
+
+TOOL = "grasp-amep-verdict-check"
+TOOL_VERSION = "0.1.0"
+FILES = ("packet.json", "keys.json", "reviewer-key.json", "verdict.dsse.json")
+ROOT_ID_PREFIX = "amep:sha256:"
+SIGNATURE_METHOD = "Ed25519 over the DSSE pre-authentication encoding"
+HEX_SIGNATURE = re.compile(r"[0-9a-fA-F]{128}")  # an Ed25519 signature is 64 bytes
+HEX_PUBLIC_KEY = re.compile(r"[0-9a-fA-F]{64}")  # an Ed25519 public key is 32 bytes
+MAX_SAFE_INTEGER = 2**53 - 1  # beyond this, RFC 8785 needs the full number rule
+NOT_CHECKED = (
+    "that the verdict follows from the packet (that needs an AMEP verifier)",
+    "who holds the signing key",
+    "whether the key is a published test key",
+)
+READING = (
+    "a pass shows that these bytes were signed with the key that reviewer-key.json "
+    "gives, and that the statement names this packet and this key set. It does not "
+    "show who holds that key, and it does not show that the verdict is right."
+)
+
+
+class InputError(Exception):
+    """Input that this tool cannot use. Reported as one line on stderr; exit 2."""
+
+
+class NoJcsRule(ValueError):
+    """A value that this tool's RFC 8785 serialiser does not cover."""
+
+
+# ---------------------------------------------------------------------------
+# RFC 8785 and the DSSE pre-authentication encoding
+# ---------------------------------------------------------------------------
+
+def _emit(value) -> str:
+    if isinstance(value, dict):
+        try:
+            names = sorted(value, key=lambda name: name.encode("utf-16-be"))  # UTF-16 code units
+        except UnicodeEncodeError as exc:
+            raise NoJcsRule("a member name with a lone surrogate") from exc
+        return "{" + ",".join(_emit(name) + ":" + _emit(value[name]) for name in names) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(_emit(item) for item in value) + "]"
+    if isinstance(value, float):
+        raise NoJcsRule("a number with a fraction or an exponent")
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) > MAX_SAFE_INTEGER:
+        raise NoJcsRule("an integer beyond 2**53 - 1")
+    return json.dumps(value, ensure_ascii=False)
+
+
+def jcs(value) -> bytes:
+    """The RFC 8785 form of a JSON value made of objects, arrays, strings,
+    booleans, null and integers up to 2**53 - 1 in size. Any other number
+    raises NoJcsRule, because its RFC 8785 form needs the full number rule,
+    which this tool does not carry."""
+    try:
+        return _emit(value).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise NoJcsRule("a string with a lone surrogate") from exc
+    except RecursionError as exc:
+        raise NoJcsRule("a value nested too deeply") from exc
+
+
+def pae(payload_type: str, payload: bytes) -> bytes:
+    """The DSSE pre-authentication encoding, the bytes that a DSSE signature covers."""
+    kind = payload_type.encode("utf-8")
+    return b"DSSEv1 %d %s %d %s" % (len(kind), kind, len(payload), payload)
+
+
+def decode_signature(text: str) -> bytes | None:
+    """The bytes of a signature. Exactly 128 hex characters are read as hex,
+    because they are also valid base64 and would decode to 96 bytes. Anything
+    else is read as base64. None when the text is neither."""
+    if HEX_SIGNATURE.fullmatch(text):
+        return bytes.fromhex(text)
+    try:
+        return base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Reading the four inputs, refusing any wrong shape with InputError
+# ---------------------------------------------------------------------------
+
+def _is_text(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _load_json(name: str, data: bytes):
+    try:
+        return json.loads(data)
+    except (ValueError, RecursionError) as exc:
+        raise InputError(f"{name} is not JSON: {exc}") from exc
+
+
+def _read_envelope(data: bytes) -> tuple[str, bytes, list]:
+    envelope = _load_json("verdict.dsse.json", data)
+    if not isinstance(envelope, dict):
+        raise InputError("verdict.dsse.json is not a JSON object")
+    payload_type, encoded = envelope.get("payloadType"), envelope.get("payload")
+    if not _is_text(payload_type):
+        raise InputError("verdict.dsse.json: payloadType is not a string")
+    if not isinstance(encoded, str):
+        raise InputError("verdict.dsse.json: payload is not a string")
+    try:
+        payload = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise InputError("verdict.dsse.json: payload is not base64") from exc
+    signatures = envelope.get("signatures")
+    if not isinstance(signatures, list):
+        raise InputError("verdict.dsse.json: signatures is not a list")
+    for number, entry in enumerate(signatures, 1):
+        if not (isinstance(entry, dict) and _is_text(entry.get("keyid")) and _is_text(entry.get("sig"))):
+            raise InputError(
+                f"verdict.dsse.json: signature {number} is not an object with a keyid string and a sig string"
+            )
+    return payload_type, payload, signatures
+
+
+def _read_statement(payload: bytes) -> tuple[object, str, str]:
+    statement = _load_json("the payload of verdict.dsse.json", payload)
+    if not isinstance(statement, dict) or not isinstance(statement.get("predicate"), dict):
+        raise InputError("the statement in verdict.dsse.json is not an object with a predicate object")
+    named = []
+    for field in ("packet", "keyset"):
+        entry = statement["predicate"].get(field)
+        if not (isinstance(entry, dict) and isinstance(entry.get("sha256"), str)):
+            raise InputError(f"the statement's predicate.{field} is not an object with a sha256 string")
+        named.append(entry["sha256"])
+    return statement, named[0], named[1]
+
+
+def _key_set_digest(data: bytes) -> str:
+    keys = _load_json("keys.json", data)
+    try:
+        return hashlib.sha256(jcs(keys)).hexdigest()
+    except NoJcsRule as exc:
+        raise InputError(f"keys.json holds {exc}, which this tool's RFC 8785 rule does not cover") from exc
+
+
+def _reviewer_keys(data: bytes, signatures: list) -> dict:
+    """The public key for each keyid the envelope names, or None for a keyid
+    that reviewer-key.json does not give."""
+    reviewer = _load_json("reviewer-key.json", data)
+    if not isinstance(reviewer, dict):
+        raise InputError("reviewer-key.json is not a JSON object")
+    keys = {}
+    for entry in signatures:
+        keyid = entry["keyid"]
+        text = reviewer.get(keyid)
+        if text is None and keyid not in reviewer:
+            keys[keyid] = None
+            continue
+        if not (isinstance(text, str) and HEX_PUBLIC_KEY.fullmatch(text)):
+            raise InputError(f"reviewer-key.json: the key for keyid {_show(keyid)} is not 64 hex characters")
+        keys[keyid] = Ed25519PublicKey.from_public_bytes(bytes.fromhex(text))
+    return keys
+
+
+# ---------------------------------------------------------------------------
+# The checks
+# ---------------------------------------------------------------------------
+
+def _check_signature(entry: dict, key, message: bytes) -> dict:
+    result = {"keyid": entry["keyid"], "result": "fail"}
+    if key is None:
+        return {**result, "reason": "reviewer-key.json gives no key for this keyid"}
+    signature = decode_signature(entry["sig"])
+    if signature is None:
+        return {**result, "reason": "the signature is neither base64 nor 128 hex characters"}
+    try:
+        key.verify(signature, message)
+    except (InvalidSignature, ValueError):
+        return {**result, "reason": "the signature does not verify under this key"}
+    return {**result, "result": "ok"}
+
+
+def _binding(computed: str, named: str) -> dict:
+    return {"result": "ok" if named == computed else "fail", "sha256": computed, "named": named}
+
+
+def _payload_form(statement, payload: bytes) -> bool | None:
+    try:
+        return jcs(statement) == payload
+    except NoJcsRule:
+        return None  # not determined: the statement holds a value the rule here does not cover
+
+
+def check(packet: bytes, keys: bytes, reviewer_key: bytes, envelope: bytes) -> dict:
+    """Check one case from the bytes of its four files: packet.json, keys.json,
+    reviewer-key.json and verdict.dsse.json. Returns the result as a dict that
+    ends with ``not_checked`` and ``reading``. Raises InputError for input that
+    cannot be used."""
+    if Ed25519PublicKey is None:
+        raise InputError("this tool needs the cryptography package (pip install cryptography)")
+    payload_type, payload, signatures = _read_envelope(envelope)
+    statement, named_packet, named_key_set = _read_statement(payload)
+    key_set_sha = _key_set_digest(keys)
+    public_keys = _reviewer_keys(reviewer_key, signatures)
+
+    message = pae(payload_type, payload)
+    signature_results = [_check_signature(entry, public_keys[entry["keyid"]], message) for entry in signatures]
+    signature_ok = bool(signature_results) and all(item["result"] == "ok" for item in signature_results)
+    packet_binding = _binding(hashlib.sha256(packet).hexdigest(), named_packet)
+    key_set_binding = _binding(key_set_sha, named_key_set)
+    passed = signature_ok and packet_binding["result"] == "ok" and key_set_binding["result"] == "ok"
+    return {
+        "tool": TOOL,
+        "tool_version": TOOL_VERSION,
+        "root_id": ROOT_ID_PREFIX + hashlib.sha256(payload).hexdigest(),
+        "signature": {
+            "result": "ok" if signature_ok else "fail",
+            "method": SIGNATURE_METHOD,
+            "signatures": signature_results,
+        },
+        "packet_binding": packet_binding,
+        "key_set_binding": key_set_binding,
+        "payload_in_rfc8785_form": _payload_form(statement, payload),
+        "checks_1_and_2": "pass" if passed else "fail",
+        "not_checked": list(NOT_CHECKED),
+        "reading": READING,
+    }
+
+
+def check_folder(folder: Path) -> dict:
+    """Read the four files of one case from ``folder`` and check them."""
+    if not folder.is_dir():
+        raise InputError(f"not a folder: {folder}")
+    data = {}
+    for name in FILES:
+        path = folder / name
+        if not path.is_file():
+            raise InputError(f"{name} is missing from {folder}")
+        try:
+            data[name] = path.read_bytes()
+        except OSError as exc:
+            raise InputError(f"could not read {path}: {exc.strerror or exc}") from exc
+    return check(data["packet.json"], data["keys.json"], data["reviewer-key.json"], data["verdict.dsse.json"])
+
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+
+def _show(text: str) -> str:
+    """Text from the input, on one line: as it is when printable, else as a JSON string."""
+    return text if text.isprintable() else json.dumps(text)
+
+
+def _signature_lines(signature: dict) -> list[str]:
+    if not signature["signatures"]:
+        return ["1 signature: FAIL (the envelope holds no signature)"]
+    lines = []
+    for item in signature["signatures"]:
+        if item["result"] == "ok":
+            lines.append(f"1 signature: ok (keyid {_show(item['keyid'])}, {signature['method']})")
+        else:
+            lines.append(f"1 signature: FAIL (keyid {_show(item['keyid'])}: {item['reason']})")
+    return lines
+
+
+def _binding_line(label: str, binding: dict) -> str:
+    if binding["result"] == "ok":
+        return f"2 binding, {label}: ok ({binding['sha256']})"
+    return f"2 binding, {label}: FAIL ({binding['sha256']}; the statement names {_show(binding['named'])})"
+
+
+def render(result: dict) -> str:
+    """The plain output: one line per check, then what was not checked, then the reading."""
+    form = result["payload_in_rfc8785_form"]
+    form_text = str(form) if form is not None else (
+        "not determined (the statement holds a value that this tool's RFC 8785 rule does not cover)"
+    )
+    lines = [f"0 root id: {result['root_id']}"]
+    lines += _signature_lines(result["signature"])
+    lines.append(_binding_line("packet", result["packet_binding"]))
+    lines.append(_binding_line("key set", result["key_set_binding"]))
+    lines.append(f"payload is in RFC 8785 form: {form_text}")
+    lines.append(f"checks 1 and 2: {result['checks_1_and_2']}")
+    lines.append("not checked: " + "; ".join(result["not_checked"]))
+    lines.append("reading: " + result["reading"])
+    return "\n".join(lines)
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str):  # one plain line and exit 2, as for any input that cannot be used
+        self.exit(2, f"error: {message} (usage: {TOOL} DIR [--json])\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _Parser(
+        prog=TOOL,
+        description="Check the signature and the bindings of an AMEP verdict, from its four published files.",
+    )
+    parser.add_argument("folder", metavar="DIR",
+                        help="the folder with packet.json, keys.json, reviewer-key.json and verdict.dsse.json")
+    parser.add_argument("--json", action="store_true", help="print one JSON object instead of lines")
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="backslashreplace")
+    try:
+        result = check_folder(Path(args.folder))
+    except InputError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2) if args.json else render(result))
+    return 0 if result["checks_1_and_2"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
