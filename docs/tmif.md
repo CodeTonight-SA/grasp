@@ -186,7 +186,7 @@ first command to check that sequence 5 supersedes sequence 4.
 
 `--jwks` fetches the out-of-band key set described above instead of trusting
 the JWK committed beside the signature in this repository. `--chain`
-recomputes the two `runtime_record_root` claims (§4.3) from the public
+recomputes the two `runtime_record_root` claims (§4.3, Figure 3) from the public
 `idr-public.jsonl` at the row counts those claims name — including the leaf
 rule for the 52 redacted rows (`leaf_sha256`) — so a tampered or truncated
 chain fails that check loudly rather than passing silently. §3.3 names this
@@ -205,17 +205,18 @@ published.
 ## What the Evaluator verifies, and what it only reports
 
 Version 0.3.0 follows `draft-laurie-rats-tmif-01`. It checks the signature,
-the key binding, freshness, the digest entries, rollback (with `--previous`),
-the vector ranges, and two tiers per component: the Table 1 tier and the
-Table 2 record-replay tier of §3.2. With `--chain` it also re-derives every
-SHA-256 `runtime_record_root` from the published records. It checks nothing
-else: not an OpenTimestamps proof or a Bitcoin block, not a SCITT Receipt or
-a witness signature, not when or where the records were published, not an
-audit, not a formal proof, and not the attestation of a TCB node or of the
-channels between nodes. Every appraisal lists those limits under
-`not_checked`.
-
-It checks that `tmif_version` is "0.3.0" and that each plain field it reads has the type Figure 3 of §4.3 gives it, but it is not a full schema validator: it reads no `claims`, no `governance_claims` and no extension field, and ignores every field it does not read.
+the key binding, freshness, the format version (`tmif_version` is "0.3.0"),
+the type of each plain field it reads (§4.3, Figure 3), the role of each
+component, the digest entries, rollback (with `--previous`), the vector
+ranges, and two tiers per component: the Table 1 tier and the Table 2
+record-replay tier of §3.2. With `--chain` it also re-derives every SHA-256
+`runtime_record_root` from the published records. It checks nothing else: not
+an OpenTimestamps proof or a Bitcoin block, not a SCITT Receipt or a witness
+signature, not when or where the records were published, not an audit, not a
+formal proof, and not the attestation of a TCB node or of the channels between
+nodes. It is not a full schema validator: it reads no `claims`, no
+`governance_claims` and no extension field, and it ignores every field it does
+not read. Every appraisal lists those limits under `not_checked`.
 
 By default it follows revision 01, and a document in a revision 00 form
 fails, with a reason that cites the section:
@@ -237,13 +238,13 @@ fails, with a reason that cites the section:
   because §5.2 says a private role MUST be a URI or URN in JSON.
 
 One switch, `--accept-revision-00-forms`, reads exactly the two revision 00
-forms that the superseded sequence 4 uses: a text `alg` with a hex `val`, and a role
-spelled as a hyphenated label. The tiers stay those of revision 01. With the
-switch the output sets `revision_00_forms_accepted` to true, and a note says
-that a Verifier following revision 01 rejects the document. Every other
-casing or spelling of a defined role fails with or without the switch, and so
-do a role that is not a string and a private role that is not a URI or URN. `forms_read` says which
-forms the document uses, in both modes.
+forms that the superseded sequence 4 uses: a text `alg` with a hex `val`, and
+a role spelled as a hyphenated label. The tiers stay those of revision 01.
+With the switch the output sets `revision_00_forms_accepted` to true, and a
+note says that a Verifier following revision 01 rejects the document. Every
+other casing or spelling of a defined role fails with or without the switch,
+and so do a role that is not a string and a private role that is not a URI or
+URN. `forms_read` says which forms the document uses, in both modes.
 
 It also says plainly, in `notes`, when `total_tcb_node_count` is absent on a
 document with more than one TCB node, or disagrees with its own count
