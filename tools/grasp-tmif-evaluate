@@ -43,9 +43,10 @@ Checks (all deterministic; any FAIL sets the verdict to "fail" and exit 1):
 
 Reported, never failed (in ``notes``): the role spelling read (4.2.2), and a
 total_tcb_node_count that is absent or disagrees with the nodes counted
-(4.3 Figure 3, 5.1 item 3). This tool attests no node and no channel, so it
-prints no all_tcb_nodes_attested and none of the other EAR fields (4.4) that
-it does not compute.
+(4.3 Figure 3, 5.1 item 3). A total_tcb_node_count that is not an unsigned
+integer does fail (4.3 Figure 3). This tool attests no node and no channel,
+so it prints no all_tcb_nodes_attested and none of the other EAR fields
+(4.4) that it does not compute.
 
 What "verified" covers (section 3.3). The appraisal reports a basis for each
 vector dimension in ``verification_basis_by_dimension`` (the name of section
@@ -616,6 +617,28 @@ def _union_in_vector_order(*groups: tuple[str, ...]) -> list[str]:
     return [dim for dim in DIMENSIONS if dim in wanted]
 
 
+TIER_FIELDS = (
+    "derived_tier", "derived_tier_name", "tier_dimensions",
+    "record_replay_tier", "record_replay_tier_name", "record_replay_tier_dimensions", "basis_dimensions",
+)
+
+
+def tier_fields(vector: dict, tiers: tuple[int, int] | None) -> dict:
+    """The two tiers of section 3.2, the dimensions each reads, and their
+    union, which section 3.3 takes the weakest basis across. All None when
+    the vector is out of range and no tier is derived."""
+    if tiers is None:
+        return dict.fromkeys(TIER_FIELDS)
+    tier, replay_tier = tiers
+    reads = tier_dimensions(vector, tier)
+    replay_reads = record_replay_tier_dimensions(replay_tier)
+    return dict(zip(TIER_FIELDS, (
+        tier, TIER_NAMES[tier], list(reads),
+        replay_tier, REPLAY_TIER_NAMES[replay_tier], list(replay_reads),
+        _union_in_vector_order(reads, replay_reads),
+    )))
+
+
 def check_component(component: object, computed: set[bytes] | None) -> tuple[dict, list[str], list[str]]:
     if not isinstance(component, dict):
         return {"component_identifier": None}, ["a component entry is not an object"], []
@@ -640,9 +663,8 @@ def check_component(component: object, computed: set[bytes] | None) -> tuple[dic
 
     replayed = bool(roots) and all(root["status"] == "matched" for root in roots)
     per_dimension = dimension_basis(vector_out, replayed)
-    reads = tier_dimensions(vector_out, tiers[0]) if tiers else None
-    replay_reads = record_replay_tier_dimensions(tiers[1]) if tiers else None
-    relied_on = _union_in_vector_order(reads or (), replay_reads or ())
+    fields = tier_fields(vector_out, tiers)
+    relied_on = fields["basis_dimensions"] or []
     _, role_form = read_role(component.get("component_role"))
 
     return {
@@ -652,15 +674,9 @@ def check_component(component: object, computed: set[bytes] | None) -> tuple[dic
         "component_role_form": role_form,
         "transparency_vector": vector_out,
         "record_bundle_redacted": vector_out.get("record_bundle_redacted"),
-        "derived_tier": tiers[0] if tiers else None,
-        "derived_tier_name": TIER_NAMES[tiers[0]] if tiers else None,
-        "tier_dimensions": list(reads) if reads is not None else None,
+        **fields,
         "stated_derived_tier": component.get("derived_tier"),
-        "record_replay_tier": tiers[1] if tiers else None,
-        "record_replay_tier_name": REPLAY_TIER_NAMES[tiers[1]] if tiers else None,
-        "record_replay_tier_dimensions": list(replay_reads) if replay_reads is not None else None,
         "stated_record_replay_tier": component.get("record_replay_tier"),
-        "basis_dimensions": relied_on if tiers else None,
         "verification_basis_by_dimension": per_dimension,
         "verification_basis": weakest_basis([per_dimension[dim] for dim in relied_on]),
         "runtime_record_roots": roots,
@@ -814,6 +830,53 @@ def load_chain_roots(source: str, prefixes: list[int]) -> dict[int, bytes]:
 # Orchestration
 # ---------------------------------------------------------------------------
 
+def read_supersedes(endorsement: dict) -> tuple[list[dict], list[str]]:
+    """Each supersedes entry with the digest form it was read in (4.3.1).
+    Returns (entries, reasons)."""
+    supersedes = endorsement.get("supersedes")
+    if supersedes is None:
+        return [], []
+    if not isinstance(supersedes, list):
+        return [], ["supersedes is present but is not a list"]
+    entries: list[dict] = []
+    reasons: list[str] = []
+    for entry in supersedes:
+        read = read_digest(entry)
+        if read["problem"]:
+            reasons.append(f"supersedes: {read['problem']}")
+        fields = entry if isinstance(entry, dict) else {}
+        entries.append({"alg": fields.get("alg"), "val": fields.get("val"), "digest_form": read["form"]})
+    return entries, reasons
+
+
+def appraise_components(endorsement: dict, chain_roots: dict[int, bytes] | None) -> tuple[list[dict], dict, list[str], list[str]]:
+    """Every component, then the TCB node count across them. Returns
+    (components, node count, reasons, notes)."""
+    reasons: list[str] = []
+    notes: list[str] = []
+    raw_components = endorsement.get("components")
+    components = raw_components if isinstance(raw_components, list) else []
+    if "components" in endorsement and not isinstance(raw_components, list):
+        reasons.append("components is present but is not a list")
+    computed = set(chain_roots.values()) if chain_roots is not None else None
+    components_out: list[dict] = []
+    for component in components:
+        comp_out, comp_reasons, comp_notes = check_component(component, computed)
+        components_out.append(comp_out)
+        reasons += comp_reasons
+        notes += comp_notes
+    node_count, node_reasons, node_notes = check_node_count(endorsement, components)
+    return components_out, node_count, reasons + node_reasons, role_notes(components_out) + notes + node_notes
+
+
+def forms_read(supersedes_out: list[dict], components_out: list[dict]) -> dict:
+    """The digest forms and role spellings this appraisal read."""
+    digests = {entry["digest_form"] for entry in supersedes_out}
+    digests |= {root["digest_form"] for comp in components_out for root in comp.get("runtime_record_roots", [])}
+    roles = {comp["component_role_form"] for comp in components_out if "component_role_form" in comp}
+    return {"digest_entries": sorted(form for form in digests if form), "component_roles": sorted(roles)}
+
+
 def appraise(
     *,
     endorsement: dict,
@@ -832,7 +895,6 @@ def appraise(
 ) -> dict:
     """``chain_roots`` is None when no --chain was given."""
     reasons: list[str] = []
-    notes: list[str] = []
 
     sig = verify_signature(raw_json, header_b64, payload_b64, sig_b64, header, key_candidate)
     reasons += [f"signature: {r}" for r in sig["reasons"]]
@@ -850,20 +912,8 @@ def appraise(
         if bits < 64:
             reasons.append(f"nonce carries fewer than 64 bits (~{bits})")
 
-    supersedes = endorsement.get("supersedes")
-    supersedes_out: list[dict] = []
-    if isinstance(supersedes, list):
-        for entry in supersedes:
-            read = read_digest(entry)
-            if read["problem"]:
-                reasons.append(f"supersedes: {read['problem']}")
-            supersedes_out.append({
-                "alg": entry.get("alg") if isinstance(entry, dict) else None,
-                "val": entry.get("val") if isinstance(entry, dict) else None,
-                "digest_form": read["form"],
-            })
-    elif supersedes is not None:
-        reasons.append("supersedes is present but is not a list")
+    supersedes_out, supersedes_reasons = read_supersedes(endorsement)
+    reasons += supersedes_reasons
 
     if previous_doc is not None:
         assert previous_digest is not None
@@ -872,22 +922,8 @@ def appraise(
     else:
         rollback_status = "skipped"
 
-    raw_components = endorsement.get("components")
-    components = raw_components if isinstance(raw_components, list) else []
-    if "components" in endorsement and not isinstance(raw_components, list):
-        reasons.append("components is present but is not a list")
-    computed = set(chain_roots.values()) if chain_roots is not None else None
-    components_out: list[dict] = []
-    for component in components:
-        comp_out, comp_reasons, comp_notes = check_component(component, computed)
-        components_out.append(comp_out)
-        reasons += comp_reasons
-        notes += comp_notes
-    notes = role_notes(components_out) + notes
-
-    node_count, node_reasons, node_notes = check_node_count(endorsement, components)
-    reasons += node_reasons
-    notes += node_notes
+    components_out, node_count, comp_reasons, notes = appraise_components(endorsement, chain_roots)
+    reasons += comp_reasons
 
     if reasons:
         # A failed appraisal establishes nothing, so no component keeps a
@@ -898,8 +934,6 @@ def appraise(
                 comp_out["verification_basis"] = NOT_APPRAISED
                 comp_out["verification_basis_by_dimension"] = {dim: NOT_APPRAISED for dim in DIMENSIONS}
 
-    digest_forms = {entry["digest_form"] for entry in supersedes_out}
-    digest_forms |= {root["digest_form"] for comp in components_out for root in comp.get("runtime_record_roots", [])}
     return {
         "tool": "grasp-tmif-evaluate",
         "tool_version": TOOL_VERSION,
@@ -917,10 +951,7 @@ def appraise(
         "rollback": rollback_status,
         "supersedes": supersedes_out,
         "total_tcb_node_count": node_count,
-        "forms_read": {
-            "digest_entries": sorted(form for form in digest_forms if form),
-            "component_roles": sorted({c["component_role_form"] for c in components_out if "component_role_form" in c}),
-        },
+        "forms_read": forms_read(supersedes_out, components_out),
         "components": components_out,
         "notes": notes,
         "not_checked": list(NOT_CHECKED),
