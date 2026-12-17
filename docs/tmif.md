@@ -224,16 +224,23 @@ fails, with a reason that cites the section:
   §4.3 (Figure 3 types `alg` as an integer), and §4.3.1 says `alg` MUST be
   an integer and `val` MUST be unpadded base64url. A digest under any other
   COSE algorithm is reported and not compared.
-- **Roles.** Revision 01 spells the six roles with underscores, such as
-  `application_logic` (§4.2.2), and §5.2 says a Verifier MUST reject a
-  defined role in any other casing or spelling, such as `application-logic`.
+- **Roles.** In JSON a role is a string (§4.2.2), so a role that is not a
+  string fails. A string equal to one of the six defined roles, spelled with
+  underscores such as `application_logic`, is read as that role. A string
+  that equals a defined role once case-folded and stripped of every
+  character that is not a letter or a digit, such as `applicationLogic` or
+  `application-logic`, is another casing or spelling of it, and §5.2 says a
+  Verifier MUST reject it. Any other string is a private role: it passes,
+  with a note, when it starts with a URI scheme, and fails otherwise,
+  because §5.2 says a private role MUST be a URI or URN in JSON.
 
 One switch, `--accept-revision-00-forms`, reads exactly the two revision 00
 forms that the superseded sequence 4 uses: a text `alg` with a hex `val`, and a role
 spelled as a hyphenated label. The tiers stay those of revision 01. With the
 switch the output sets `revision_00_forms_accepted` to true, and a note says
-that a Verifier following revision 01 rejects the document. Any other
-spelling of a defined role fails with or without it. `forms_read` says which
+that a Verifier following revision 01 rejects the document. Every other
+casing or spelling of a defined role fails with or without the switch, and so
+do a role that is not a string and a private role that is not a URI or URN. `forms_read` says which
 forms the document uses, in both modes.
 
 It also says plainly, in `notes`, when `total_tcb_node_count` is absent on a

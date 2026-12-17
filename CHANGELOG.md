@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   renamed `verification_basis_by_dimension` (§4.4), and `verification_basis`
   now covers the dimensions of both tiers (§3.3).
   Nested submodules are appraised like components and reported under `submodules` (§4.3, §5.1 item 3), and every appraisal lists its two `readings`.
+  A role must be a string (§4.2.2) and either a defined role or a URI or URN (§5.2), and no badly shaped field crashes the tool.
 
 - **Sequence 5 of the TMIF Claimant is signed and replaces sequence 4.** It is
   written for revision 01 (issued 2026-12-17, valid until 2027-03-17) and
