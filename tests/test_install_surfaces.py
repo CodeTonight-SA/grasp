@@ -20,6 +20,16 @@ INSTALL_HOSTS = (
     "chatgpt", "codex", "gemini-cli", "antigravity",
 )
 
+# The guides whose host runs grasp-mcp on the reader's own machine. The other
+# pages describe a remote bridge or a wrapper, and install nothing themselves.
+LOCAL_HOSTS = (
+    "claude-code", "claude-desktop", "codex",
+    "gemini-cli", "antigravity", "grok-build",
+)
+
+INSTALL_SPEC = "git+https://github.com/CodeTonight-SA/grasp"
+SIGNING_SPEC = "grasp-provenance[pqc] @ " + INSTALL_SPEC
+
 
 def _load(rel: str) -> dict:
     path = REPO_ROOT / rel
@@ -72,6 +82,21 @@ def test_install_matrix_docs_exist_and_are_linked_from_readme():
         assert doc.is_file(), f"missing install doc: {rel}"
         assert "grasp" in doc.read_text().lower()
         assert rel in readme, f"README does not link {rel}"
+
+
+def test_every_documented_install_brings_the_signing_backend():
+    """GRASP refuses to sign without ``cryptography`` (GRASP#20), and only the
+    ``pqc`` extra installs it. A command without the extra gives a server that
+    starts, lists its tools and then fails every call that records something."""
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text()
+    assert 'name = "grasp-provenance"' in pyproject
+    assert 'pqc = ["cryptography' in pyproject
+    for rel in ("README.md", *(f"docs/install/{host}.md" for host in LOCAL_HOSTS)):
+        assert SIGNING_SPEC in (REPO_ROOT / rel).read_text(), f"{rel}: no install command with the pqc extra"
+    for page in (REPO_ROOT / "README.md", *(REPO_ROOT / "docs" / "install").glob("*.md")):
+        text = page.read_text()
+        assert text.count(INSTALL_SPEC) == text.count(SIGNING_SPEC), (
+            f"{page.name}: an install command drops the pqc extra, so that install cannot sign")
 
 
 def test_plugin_skill_carries_the_behaviour_contract():

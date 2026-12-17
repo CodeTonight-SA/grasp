@@ -7,7 +7,7 @@ the Codex IDE extension share this config.
 ## 1. Put `grasp-mcp` on PATH
 
 ```bash
-pipx install "git+https://github.com/CodeTonight-SA/grasp"
+pipx install "grasp-provenance[pqc] @ git+https://github.com/CodeTonight-SA/grasp"
 ```
 
 ## 2. Add the server

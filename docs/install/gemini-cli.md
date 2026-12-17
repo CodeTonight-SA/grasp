@@ -5,7 +5,7 @@ This repository doubles as a Gemini CLI extension (`gemini-extension.json` +
 and claims:
 
 ```bash
-pipx install "git+https://github.com/CodeTonight-SA/grasp"   # puts grasp-mcp on PATH
+pipx install "grasp-provenance[pqc] @ git+https://github.com/CodeTonight-SA/grasp"   # puts grasp-mcp on PATH
 gemini extensions install https://github.com/CodeTonight-SA/grasp
 ```
 
