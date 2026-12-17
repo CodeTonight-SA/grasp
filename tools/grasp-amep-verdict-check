@@ -14,9 +14,13 @@ published files of one case and checks, from those bytes alone:
                  reviewer-key.json gives for its keyid. A signature may be
                  written in base64 or as 128 hex characters. An envelope with
                  no signature fails.
-  2. BINDING     the statement names this packet (the SHA-256 of the bytes of
-                 packet.json) and this key set (the SHA-256 of keys.json in
-                 RFC 8785 form, written here and not taken from AMEP).
+  2. BINDING     the statement's predicate.packet.sha256 names this packet
+                 (the SHA-256 of the bytes of packet.json), and its
+                 predicate.keyset.sha256 names this key set (the SHA-256 of
+                 keys.json in RFC 8785 form, written here and not taken from
+                 AMEP). No other field of the statement is read: not the
+                 in-toto subject, _type or predicateType. No field of
+                 packet.json or keys.json is read either: the tool hashes them.
 
 It also reports whether the payload is itself in RFC 8785 form. That report
 does not change the exit code.
@@ -37,9 +41,9 @@ Usage:
 
 DIR holds packet.json, keys.json, reviewer-key.json and verdict.dsse.json.
 Exit 0 when checks 1 and 2 pass and 1 when either fails. Exit 2 when the input
-cannot be used: a missing file, a file that is not JSON, a field of the wrong
-shape, a number in keys.json that this tool's RFC 8785 rule does not cover, or
-no ``cryptography`` package. An exit 2 prints one line on stderr and nothing on
+cannot be used: a missing file, a file that is not JSON, a JSON object that
+holds one member name twice, a field of the wrong shape, a number in keys.json
+that this tool's RFC 8785 rule does not cover, or no ``cryptography`` package. An exit 2 prints one line on stderr and nothing on
 stdout.
 """
 
@@ -153,9 +157,26 @@ def _is_text(value) -> bool:
     return True
 
 
+class _NameTwice(ValueError):
+    """A JSON object that holds one member name twice."""
+
+
+def _object_without_a_name_twice(pairs: list) -> dict:
+    seen = set()
+    for name, _ in pairs:
+        if name in seen:
+            raise _NameTwice(name)
+        seen.add(name)
+    return dict(pairs)
+
+
 def _load_json(name: str, data: bytes):
+    """The parsed JSON. An object that holds one member name twice is refused,
+    because two readers could take different values from it."""
     try:
-        return json.loads(data)
+        return json.loads(data, object_pairs_hook=_object_without_a_name_twice)
+    except _NameTwice as exc:
+        raise InputError(f"{name} holds the member name {_show(exc.args[0])} twice") from exc
     except (ValueError, RecursionError) as exc:
         raise InputError(f"{name} is not JSON: {exc}") from exc
 

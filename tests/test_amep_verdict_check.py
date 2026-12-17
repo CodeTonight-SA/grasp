@@ -250,6 +250,16 @@ def test_the_key_set_binding_reads_rfc_8785_form_not_the_file_bytes(tmp_path):
     assert lines[3] == f"2 binding, key set: ok ({_sha256(_rfc8785(KEY_SET))})"
 
 
+def test_the_in_toto_subject_is_not_read(tmp_path):
+    """The packet binding reads predicate.packet.sha256 only, as the tool and the
+    page say. A subject that names another packet does not change the result."""
+    statement = _statement(SAID_PRESERVED)
+    statement["subject"][0]["digest"]["sha256"] = _sha256(b"another packet")
+    lines, code = _lines(_write_case(tmp_path / "case", payload=_rfc8785(statement)))
+    assert code == 0, lines
+    assert lines[2] == f"2 binding, packet: ok ({_sha256(PACKET)})"
+
+
 # ---------------------------------------------------------------------------
 # Check 1: the signature
 # ---------------------------------------------------------------------------
@@ -334,8 +344,8 @@ def test_rfc_8785_orders_member_names_by_utf16_code_units():
     """U+1F600 is written in UTF-16 as D83D DE00, which sorts before U+E000.
     Code-point order would put U+E000 first."""
     tool = _load_tool()
-    value = {"": 1, "\U0001f600": 2, "b": [True, None, "x"], "a": {"c": -7}}
-    assert tool.jcs(value) == '{"a":{"c":-7},"b":[true,null,"x"],"\U0001f600":2,"":1}'.encode("utf-8")
+    value = {"\ue000": 1, "\U0001f600": 2, "b": [True, None, "x"], "a": {"c": -7}}
+    assert tool.jcs(value) == '{"a":{"c":-7},"b":[true,null,"x"],"\U0001f600":2,"\ue000":1}'.encode("utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -404,6 +414,37 @@ def test_a_file_that_is_not_json_exits_2(tmp_path, name):
     proc = _run(str(folder))
     _assert_unusable(proc)
     assert name in proc.stderr
+
+
+def _with_a_name_twice(text: str, member: str) -> str:
+    """JSON object text with one more member, whose name the object already holds."""
+    body = text.rstrip()
+    assert body.endswith("}")
+    return body[:-1] + ", " + member + "}"
+
+
+NAME_TWICE = {
+    "keys.json": '"test-consumer": {}',
+    "reviewer-key.json": f'"{KEYID}": "{_public_hex(OTHER_KEY)}"',
+    "verdict.dsse.json": '"payloadType": "text/plain"',
+}
+
+
+@pytest.mark.parametrize("name", [*NAME_TWICE, "the statement"])
+def test_a_member_name_given_twice_exits_2(tmp_path, name):
+    """Two readers could take different values from such an object, so the
+    tool refuses it instead of checking one reading of it. Without the refusal
+    each of these cases would be checked on its last value and exit 1."""
+    if name == "the statement":
+        statement = _rfc8785(_statement(SAID_PRESERVED)).decode("utf-8")
+        folder = _write_case(tmp_path / "case", payload=_with_a_name_twice(statement, '"predicate": {}').encode())
+    else:
+        folder = _write_case(tmp_path / "case")
+        path = folder / name
+        path.write_text(_with_a_name_twice(path.read_text(encoding="utf-8"), NAME_TWICE[name]), encoding="utf-8")
+    proc = _run(str(folder))
+    _assert_unusable(proc)
+    assert "twice" in proc.stderr
 
 
 def test_a_folder_that_does_not_exist_exits_2(tmp_path):
