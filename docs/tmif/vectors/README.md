@@ -1,14 +1,20 @@
 # TMIF record-replay vectors
 
-Small test cases for a Verifier of `draft-laurie-rats-tmif-00` that replays a
+Small test cases for a Verifier of `draft-laurie-rats-tmif-01` that replays a
 runtime record chain. Everything here is synthetic, and the signing key
 protects nothing. Licence: Apache-2.0 (the files in this folder only).
 
-The cases answer three questions:
+The endorsements use the encoding of revision 01. Each digest entry has `alg`
+-16, which is SHA-256 in the IANA COSE Algorithms registry, and `val` in
+unpadded base64url (section 4.3.1). The role is spelled `application_logic`
+(section 4.2.2). `expected.json` gives the roots in hexadecimal.
+
+The cases answer four questions:
 
 1. Does your reader derive the same Merkle roots from a record chain?
 2. Does a chain with privacy-redacted rows still derive those roots?
 3. Does your appraisal keep a verified replay apart from a declared value?
+4. Do your two tiers of section 3.2 agree with ours?
 
 The third question comes from Todd Kirton's reproduction on the RATS list
 (9 December 2026). He ran the first release of `tools/grasp-tmif-evaluate`
@@ -48,8 +54,9 @@ the row it replaced, so the roots stay the same.
 | `chain-redacted.jsonl` | The same chain; rows 2 and 4 are redacted and keep `leaf_sha256` |
 | `chain-altered-leaf.jsonl` | The redacted chain with one `leaf_sha256` changed |
 | `chain-row-removed.jsonl` | The full chain without row 3 |
-| `endorsement-rigor-1.json`, `.jws` | A standalone `tmif-endorsement` (Figure 3) with the vector (2,3,3,3,1) and the roots over 3 and 5 rows |
-| `endorsement-rigor-4.json`, `.jws` | The same, with a declared `verification_rigor` of 4 |
+| `endorsement-rigor-1.json`, `.jws` | A standalone `tmif-endorsement` (section 4.3, Figure 3) with the vector (2,3,3,3,1) and the roots over 3 and 5 rows |
+| `endorsement-rigor-1-redacted.json`, `.jws` | The same, declaring `record_bundle_redacted: true` (section 3.1.1), for the redacted chain |
+| `endorsement-rigor-4.json`, `.jws` | The same as rigor 1, with a declared `verification_rigor` of 4 |
 | `endorsement-rigor-4.bad-signature.jws` | The same header and payload under a signature that cannot verify |
 | `endorsement-rigor-5.json`, `.jws` | The same, with a `verification_rigor` of 5, which is out of range |
 | `test-key.jwk.json` | The public test key (EdDSA, Ed25519) |
@@ -71,36 +78,48 @@ it outside these tests.
 `expected.json` gives, for each case: the endorsement, the JWS, the chain (or
 none), the row counts `3,5`, the clock (`now`), and the result.
 
-| Case | Verdict | Tier | Root status | Basis of `refval_reproducibility` | Component basis |
-|---|---|---|---|---|---|
-| `baseline` | pass | L4 | matched, matched | mechanically_verified | self_asserted |
-| `rigor_4` | pass | L5 | matched, matched | mechanically_verified | self_asserted |
-| `baseline_no_chain` | pass | L4 | not_checked, not_checked | self_asserted | self_asserted |
-| `rigor_4_no_chain` | pass | L5 | not_checked, not_checked | self_asserted | self_asserted |
-| `baseline_root_mismatch` | fail | L4 | unmatched, unmatched | not_appraised | not_appraised |
-| `rigor_4_root_mismatch` | fail | L5 | unmatched, unmatched | not_appraised | not_appraised |
-| `bad_signature` | fail | L5 | matched, matched | not_appraised | not_appraised |
-| `expired` | fail | L5 | matched, matched | not_appraised | not_appraised |
-| `invalid_rigor` | fail | none | matched, matched | not_appraised | not_appraised |
-| `redacted_bundle` | pass | L4 | matched, matched | mechanically_verified | self_asserted |
-| `row_removed` | fail | L4 | matched, unmatched | not_appraised | not_appraised |
+| Case | Verdict | Tier | Record-replay tier | Root status | Basis of `refval_reproducibility` | Component basis |
+|---|---|---|---|---|---|---|
+| `baseline` | pass | L2 | 2 | matched, matched | mechanically_verified | self_asserted |
+| `rigor_4` | pass | L2 | 3 | matched, matched | mechanically_verified | self_asserted |
+| `baseline_no_chain` | pass | L2 | 2 | not_checked, not_checked | self_asserted | self_asserted |
+| `rigor_4_no_chain` | pass | L2 | 3 | not_checked, not_checked | self_asserted | self_asserted |
+| `baseline_root_mismatch` | fail | L2 | 2 | unmatched, unmatched | not_appraised | not_appraised |
+| `rigor_4_root_mismatch` | fail | L2 | 3 | unmatched, unmatched | not_appraised | not_appraised |
+| `bad_signature` | fail | L2 | 3 | matched, matched | not_appraised | not_appraised |
+| `expired` | fail | L2 | 3 | matched, matched | not_appraised | not_appraised |
+| `invalid_rigor` | fail | none | none | matched, matched | not_appraised | not_appraised |
+| `redacted_bundle` | pass | L2 | 2 | matched, matched | mechanically_verified | self_asserted |
+| `row_removed` | fail | L2 | 2 | matched, unmatched | not_appraised | not_appraised |
 
-The result fields are those of `tools/grasp-tmif-evaluate` 0.2. Two rules
-stand behind them, and both are our reading of section 3.3 of the draft, not
-its text:
+The tiers follow the two tables of section 3.2. The vector (2,3,3,3,1) meets
+L2 by `public_binary`; L3 needs `public_source`, so Table 1 stops at L2. Table
+2 gives tier 2, deterministic replay. A declared `formal_impl_proof` (rigor 4)
+gives tier 3. Under revision 00 the same vectors derived L4 and L5 by a
+record-layer route that revision 01 removed (the note under Table 2).
 
-- **One basis per dimension.** A replay can demonstrate
-  `refval_reproducibility`, and nothing else. This tool checks no anchor
-  proof, Receipt, witness signature, publication, audit or formal proof, so
-  the other four dimensions stay `self_asserted`.
-- **The weakest basis stands for the tier.** A component's
-  `verification_basis` is the weakest basis among the dimensions that its
-  Table 1 tier reads, and `tier_dimensions` names them. The L4 cases read
-  `log_assurance`, `artifact_visibility`, `disclosure_timing` and
-  `refval_reproducibility`. The L5 cases also read `verification_rigor`. The
-  tool can check one of those, so no case reads `mechanically_verified` as a
-  whole. L0 reads no dimension. It demonstrates nothing, so it reads
-  `self_asserted` too. A failed appraisal reports `not_appraised`.
+The result fields are those of `tools/grasp-tmif-evaluate` 0.3, with the
+names of section 4.4 where it has one. Two rules stand behind them:
+
+- **One basis per dimension**, in `verification_basis_by_dimension`. A replay
+  can demonstrate `refval_reproducibility`, and nothing else. This tool checks
+  no anchor proof, Receipt, witness signature, publication, audit or formal
+  proof, so the other four dimensions stay `self_asserted`. This is our
+  reading of section 3.3, which lists the check behind each dimension.
+- **The weakest basis stands for both tiers.** Section 3.3 asks for the
+  weakest basis across every dimension that the tier and the record-replay
+  tier rely on. `tier_dimensions` and `record_replay_tier_dimensions` name
+  them. L2 reads `log_assurance` and `artifact_visibility`; record-replay tier
+  2 reads those and `disclosure_timing` and `refval_reproducibility`; tier 3
+  also reads `verification_rigor`. The tool can check one of those, so no case
+  reads `mechanically_verified` as a whole. A component at L0 and
+  record-replay tier 0 reads no dimension. It demonstrates nothing, so it
+  reads `self_asserted` too. A failed appraisal reports `not_appraised`, as
+  section 3.3 requires.
+
+`record_bundle_redacted` is passed through from the endorsement, as section
+3.1.1 requires of a Verifier, and reads null when the endorsement does not
+declare it.
 
 A Verifier with other rules can still use the chains, the roots and the
 signed endorsements.

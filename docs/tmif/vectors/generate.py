@@ -11,10 +11,16 @@ seed is the SHA-256 of the ASCII label in ``SEED_LABEL``, so anyone can derive
 it. Ed25519 signatures are deterministic, so a second run writes the same
 bytes.
 
-The expected results in ``expected.json`` are stated by hand in ``CASES``
-below, from the rules of draft-laurie-rats-tmif-00. They are not copied from
-the Evaluator's output. ``tests/test_tmif_evaluate.py`` runs the Evaluator
-against them, and re-derives the roots with a reader of its own.
+The expected results in ``expected.json`` are stated by hand in ``TIERS`` and
+``CASES`` below, from the rules of draft-laurie-rats-tmif-01. They are not
+copied from the Evaluator's output. ``tests/test_tmif_evaluate.py`` runs the
+Evaluator against them, and re-derives the roots with a reader of its own.
+
+The endorsements use the encoding of revision 01: each digest entry has
+``alg`` -16 (SHA-256 in the IANA COSE Algorithms registry) and ``val`` in
+unpadded base64url (section 4.3.1), and the role is spelled
+``application_logic`` (section 4.2.2). ``expected.json`` gives the roots in
+hexadecimal, for a reader to compare before encoding.
 
 Needs Python and ``cryptography``. README.md in this folder states the leaf
 rule in prose, for a reader written without this code.
@@ -131,7 +137,24 @@ PUBLIC = KEY.public_key().public_bytes(serialization.Encoding.Raw, serialization
 JWK = {"kty": "OKP", "crv": "Ed25519", "x": b64url(PUBLIC), "kid": KID, "use": "sig", "alg": "EdDSA"}
 
 
-def endorsement(rigor: int) -> dict:
+def root_entry(root_hex: str) -> dict:
+    """A digest entry in the form of section 4.3.1: alg -16 is SHA-256, and val
+    is the raw digest in unpadded base64url."""
+    return {"alg": -16, "val": b64url(bytes.fromhex(root_hex)), "measurement_source": "runtime_record_root"}
+
+
+def endorsement(rigor: int, redacted: bool = False) -> dict:
+    vector = {
+        "log_assurance": 2,
+        "artifact_visibility": 3,
+        "disclosure_timing": 3,
+        "refval_reproducibility": 3,
+        "verification_rigor": rigor,
+    }
+    if redacted:
+        # Section 3.1.1: an Endorser publishing a hash-preserving redacted
+        # bundle MUST set record_bundle_redacted.
+        vector["record_bundle_redacted"] = True
     return {
         "tmif_version": "0.3.0",
         "system_identifier": "urn:example:system:tmif-record-replay-vectors",
@@ -142,19 +165,10 @@ def endorsement(rigor: int) -> dict:
         "components": [
             {
                 "component_identifier": "urn:example:component:synthetic-record-chain",
-                "component_version": "chain-full.jsonl @ 5 rows",
-                "component_role": "application-logic",
-                "transparency_vector": {
-                    "log_assurance": 2,
-                    "artifact_visibility": 3,
-                    "disclosure_timing": 3,
-                    "refval_reproducibility": 3,
-                    "verification_rigor": rigor,
-                },
-                "reference_measurements": [
-                    {"alg": "sha-256", "val": ROOT_AT_3, "measurement_source": "runtime_record_root"},
-                    {"alg": "sha-256", "val": ROOT_AT_5, "measurement_source": "runtime_record_root"},
-                ],
+                "component_version": f"chain-{'redacted' if redacted else 'full'}.jsonl @ 5 rows",
+                "component_role": "application_logic",
+                "transparency_vector": vector,
+                "reference_measurements": [root_entry(ROOT_AT_3), root_entry(ROOT_AT_5)],
             }
         ],
     }
@@ -189,19 +203,24 @@ REPLAYED = basis(refval_reproducibility="mechanically_verified")
 DECLARED = basis()
 NOT_APPRAISED = {dim: "not_appraised" for dim in DIMENSIONS}
 
-# The dimensions that each derived tier reads for these vectors, stated by hand
-# from Table 1: the record-layer L4 row reads the first four, and L5 adds
-# verification_rigor. No tier is derived from an out-of-range vector.
-TIER_READS = {
-    "L4": list(DIMENSIONS[:4]),
-    "L5": list(DIMENSIONS),
-    None: None,
+# For each declared rigor: (Table 1 code, its name, the dimensions it reads,
+# Table 2 code, the dimensions that reads), stated by hand from section 3.2.
+# The vector (2, 3, 3, 3, rigor) meets L2 by public_binary; L3 needs
+# public_source, so the tier stops at L2 and reads log_assurance and
+# artifact_visibility. Table 2 gives deterministic replay (2), which reads the
+# first four dimensions; a declared formal_impl_proof (4) lifts it to 3, which
+# reads all five. No tier is derived from an out-of-range vector.
+TIERS = {
+    1: (3, "L2", list(DIMENSIONS[:2]), 2, list(DIMENSIONS[:4])),
+    4: (3, "L2", list(DIMENSIONS[:2]), 3, list(DIMENSIONS)),
+    5: (None, None, None, None, None),
 }
 
 
-def case(name, why, rigor, *, chain=None, jws=None, now=NOW, exit_code, tier, tier_name,
+def case(name, why, rigor, *, redacted=False, chain=None, jws=None, now=NOW, exit_code,
          component_basis, per_dimension, roots):
-    stem = f"endorsement-rigor-{rigor}"
+    stem = f"endorsement-rigor-{rigor}" + ("-redacted" if redacted else "")
+    tier, tier_name, reads, replay_tier, replay_reads = TIERS[rigor]
     return {
         "case": name,
         "why": why,
@@ -215,9 +234,12 @@ def case(name, why, rigor, *, chain=None, jws=None, now=NOW, exit_code, tier, ti
             "verdict": "pass" if exit_code == 0 else "fail",
             "derived_tier": tier,
             "derived_tier_name": tier_name,
-            "tier_dimensions": TIER_READS[tier_name],
+            "tier_dimensions": reads,
+            "record_replay_tier": replay_tier,
+            "record_replay_tier_dimensions": replay_reads,
+            "record_bundle_redacted": True if redacted else None,
+            "verification_basis_by_dimension": per_dimension,
             "verification_basis": component_basis,
-            "dimension_basis": per_dimension,
             "root_status": roots,
         },
     }
@@ -228,39 +250,40 @@ UNMATCHED = ["unmatched", "unmatched"]
 NOT_RUN = ["not_checked", "not_checked"]
 
 CASES = [
-    case("baseline", "Both roots re-derive. The replay is verified; the tier still rests on declared values.",
-         1, chain="chain-full.jsonl", exit_code=0, tier=5, tier_name="L4",
+    case("baseline", "Both roots re-derive. The replay is verified; the tiers still rest on declared values.",
+         1, chain="chain-full.jsonl", exit_code=0,
          component_basis="self_asserted", per_dimension=REPLAYED, roots=MATCHED),
-    case("rigor_4", "The declared-rigor case. A typed rigor of 4 lifts the tier to L5; nothing checked a proof.",
-         4, chain="chain-full.jsonl", exit_code=0, tier=6, tier_name="L5",
+    case("rigor_4", "The declared-rigor case. A typed rigor of 4 lifts the record-replay tier to 3; "
+         "nothing checked a proof.",
+         4, chain="chain-full.jsonl", exit_code=0,
          component_basis="self_asserted", per_dimension=REPLAYED, roots=MATCHED),
     case("baseline_no_chain", "No chain given, so nothing is replayed and every dimension is declared.",
-         1, exit_code=0, tier=5, tier_name="L4",
+         1, exit_code=0,
          component_basis="self_asserted", per_dimension=DECLARED, roots=NOT_RUN),
     case("rigor_4_no_chain", "As above, with the declared rigor of 4.",
-         4, exit_code=0, tier=6, tier_name="L5",
+         4, exit_code=0,
          component_basis="self_asserted", per_dimension=DECLARED, roots=NOT_RUN),
     case("baseline_root_mismatch", "An altered leaf_sha256 changes both roots, so the appraisal fails.",
-         1, chain="chain-altered-leaf.jsonl", exit_code=1, tier=5, tier_name="L4",
+         1, chain="chain-altered-leaf.jsonl", exit_code=1,
          component_basis="not_appraised", per_dimension=NOT_APPRAISED, roots=UNMATCHED),
     case("rigor_4_root_mismatch", "As above, with the declared rigor of 4.",
-         4, chain="chain-altered-leaf.jsonl", exit_code=1, tier=6, tier_name="L5",
+         4, chain="chain-altered-leaf.jsonl", exit_code=1,
          component_basis="not_appraised", per_dimension=NOT_APPRAISED, roots=UNMATCHED),
     case("bad_signature", "The roots re-derive, but the signature fails, so no basis is reported.",
-         4, chain="chain-full.jsonl", jws="endorsement-rigor-4.bad-signature.jws",
-         exit_code=1, tier=6, tier_name="L5",
+         4, chain="chain-full.jsonl", jws="endorsement-rigor-4.bad-signature.jws", exit_code=1,
          component_basis="not_appraised", per_dimension=NOT_APPRAISED, roots=MATCHED),
     case("expired", "The roots re-derive, but the endorsement has expired, so no basis is reported.",
-         4, chain="chain-full.jsonl", now=NOW_AFTER_EXPIRY, exit_code=1, tier=6, tier_name="L5",
+         4, chain="chain-full.jsonl", now=NOW_AFTER_EXPIRY, exit_code=1,
          component_basis="not_appraised", per_dimension=NOT_APPRAISED, roots=MATCHED),
     case("invalid_rigor", "A rigor of 5 is out of range, so no tier is derived and no basis is reported.",
-         5, chain="chain-full.jsonl", exit_code=1, tier=None, tier_name=None,
+         5, chain="chain-full.jsonl", exit_code=1,
          component_basis="not_appraised", per_dimension=NOT_APPRAISED, roots=MATCHED),
-    case("redacted_bundle", "Two rows are redacted and keep leaf_sha256. Both roots re-derive unchanged.",
-         1, chain="chain-redacted.jsonl", exit_code=0, tier=5, tier_name="L4",
+    case("redacted_bundle", "Two rows are redacted and keep leaf_sha256. Both roots re-derive unchanged, "
+         "and the endorsement declares record_bundle_redacted (section 3.1.1).",
+         1, redacted=True, chain="chain-redacted.jsonl", exit_code=0,
          component_basis="self_asserted", per_dimension=REPLAYED, roots=MATCHED),
     case("row_removed", "One row is missing. The root over three rows holds; the root over five cannot be derived.",
-         1, chain="chain-row-removed.jsonl", exit_code=1, tier=5, tier_name="L4",
+         1, chain="chain-row-removed.jsonl", exit_code=1,
          component_basis="not_appraised", per_dimension=NOT_APPRAISED, roots=["matched", "unmatched"]),
 ]
 
@@ -277,13 +300,14 @@ def build() -> dict[str, bytes]:
         "chain-altered-leaf.jsonl": chain_file(ALTERED_LINES),
         "chain-row-removed.jsonl": chain_file(REMOVED_LINES),
     }
-    for rigor in (1, 4, 5):
-        payload, jws = signed(endorsement(rigor))
-        files[f"endorsement-rigor-{rigor}.json"] = payload
-        files[f"endorsement-rigor-{rigor}.jws"] = jws
+    for rigor, redacted in ((1, False), (4, False), (5, False), (1, True)):
+        stem = f"endorsement-rigor-{rigor}" + ("-redacted" if redacted else "")
+        payload, jws = signed(endorsement(rigor, redacted))
+        files[f"{stem}.json"] = payload
+        files[f"{stem}.jws"] = jws
     files["endorsement-rigor-4.bad-signature.jws"] = broken_signature(files["endorsement-rigor-4.jws"])
     expected = {
-        "draft": "draft-laurie-rats-tmif-00",
+        "draft": "draft-laurie-rats-tmif-01",
         "key": "test-key.jwk.json",
         "roots": {"3": ROOT_AT_3, "5": ROOT_AT_5},
         "cases": CASES,

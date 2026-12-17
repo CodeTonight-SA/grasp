@@ -3,10 +3,11 @@
 # Copyright (C) 2026 CodeTonight (Pty) Ltd
 """grasp-tmif-evaluate — appraise a standalone TMIF endorsement as a Verifier would.
 
-Implements the Verifier-side checks of draft-laurie-rats-tmif-00 (sections 3,
-4.1.2-4.2.1, 6) over a *standalone* ``tmif-endorsement`` (Figure 3) and its
-compact JWS (RFC 7515, EdDSA/Ed25519). No GRIP runtime, no network unless you
-point it at an https:// URL, Python stdlib plus ``cryptography`` only.
+Implements Verifier-side checks of draft-laurie-rats-tmif-01 (sections 3.1 to
+3.3, 4.2.2, 4.3, 4.3.1, 4.4 and 5.1 item 3) over a *standalone*
+``tmif-endorsement`` (section 4.3, Figure 3) and its compact JWS (RFC 7515,
+EdDSA/Ed25519). No GRIP runtime, no network unless you point it at an
+https:// URL, Python stdlib plus ``cryptography`` only.
 
 Checks (all deterministic; any FAIL sets the verdict to "fail" and exit 1):
   1. SIGNATURE     the JWS verifies (EdDSA) and its decoded payload equals the
@@ -16,38 +17,56 @@ Checks (all deterministic; any FAIL sets the verdict to "fail" and exit 1):
                    component.
   4. FRESHNESS     issued_at and valid_until are both present, valid_until is
                    strictly later than issued_at, and `now` falls inside
-                   [issued_at - 300s, valid_until] (4.2.1, 6.3).
-  5. NONCE         a present nonce carries at least 64 bits.
-  6. ROLLBACK      with --previous, sequence_number is strictly greater than
+                   [issued_at - 300s, valid_until] (4.3.1).
+  5. NONCE         a present nonce carries at least 64 bits (4.3.1).
+  6. DIGESTS       every digest entry in supersedes and reference_measurements
+                   is well formed. Two forms are read, and the form read is
+                   reported: revision 01's (alg a COSE integer, val unpadded
+                   base64url, 4.3.1), and the text name with a hex val that
+                   sequence 4 of GRASP's Claimant uses. Only SHA-256 is
+                   compared; any other algorithm is reported, not guessed.
+  7. ROLLBACK      with --previous, sequence_number is strictly greater than
                    the previous endorsement's, and supersedes names the SHA-256
-                   of the previous JWS file's bytes (6.3 anti-rollback).
-  7. VECTOR RANGE  every component's five transparency-vector dimensions are
-                   integers in range (Figure 2).
-  8. EMBARGO       max_embargo_seconds is present when disclosure_timing == 2.
-  9. TIER          each component's Table 1 (3.2) tier is derived from its own
-                   vector; a stated derived_tier that disagrees is reported —
-                   the Verifier's own derivation is never overridden by it.
- 10. REPLAY        with --chain, every runtime_record_root reference is
-                   recomputed under the published leaf rule and marked
+                   of the previous JWS file's bytes (4.3.1).
+  8. VECTOR        every component's five transparency-vector dimensions are
+                   integers in range, and a present record_bundle_redacted is
+                   a boolean (4.2.2, transparency-vector-map).
+  9. EMBARGO       max_embargo_seconds is present when disclosure_timing == 2.
+ 10. TIERS         each component's Table 1 tier and Table 2 record-replay
+                   tier (3.2) are derived from its own vector; a stated
+                   derived_tier or record_replay_tier that disagrees is
+                   reported — the Verifier's own derivation is never
+                   overridden by it.
+ 11. REPLAY        with --chain, every SHA-256 runtime_record_root reference
+                   is recomputed under the published leaf rule and marked
                    matched / unmatched against the chain.
 
+Reported, never failed (in ``notes``): the role spelling read (4.2.2), and a
+total_tcb_node_count that is absent or disagrees with the nodes counted
+(4.3 Figure 3, 5.1 item 3). This tool attests no node and no channel, so it
+prints no all_tcb_nodes_attested and none of the other EAR fields (4.4) that
+it does not compute.
+
 What "verified" covers (section 3.3). The appraisal reports a basis for each
-vector dimension in ``dimension_basis``. This tool can establish one of the
-five: ``refval_reproducibility`` reads ``mechanically_verified`` when the
-component declares deterministic_replay and every runtime_record_root it names
-re-derives from --chain in this run. The other four stay ``self_asserted``,
-because no anchor proof, Receipt, witness signature, publication, audit or
-formal proof is checked here; ``not_checked`` in the output lists them. A
-component's ``verification_basis`` is the weakest basis among the dimensions
-that its Table 1 tier reads, which ``tier_dimensions`` names. So a tier
-derived from declared values is never labelled verified because one of those
-values was replayed. Every tier above L0 reads log_assurance and
-artifact_visibility, and this tool checks neither, so in this version no
-component as a whole can read ``mechanically_verified``. When the verdict is
-"fail", every basis reads ``not_appraised``. The first release (commit
-653b391) set one basis for the whole component from the replay alone. Todd
-Kirton's reproduction on the RATS list (9 December 2026) showed that an L5
-derived from a declared rigor then read as mechanically verified.
+vector dimension in ``verification_basis_by_dimension`` (the name of section
+4.4). This tool can establish one of the five: ``refval_reproducibility``
+reads ``mechanically_verified`` when the component declares
+deterministic_replay and every runtime_record_root it names re-derives from
+--chain in this run. The other four stay ``self_asserted``, because no anchor
+proof, Receipt, witness signature, publication, audit or formal proof is
+checked here; ``not_checked`` in the output lists them. A component's
+``verification_basis`` is the weakest basis across every dimension read by
+its Table 1 tier (``tier_dimensions``) and by its Table 2 record-replay tier
+(``record_replay_tier_dimensions``); ``basis_dimensions`` names the union, as
+section 3.3 requires. So a tier derived from declared values is never
+labelled verified because one of those values was replayed. Every tier above
+0 reads log_assurance and artifact_visibility, and this tool checks neither,
+so in this version no component as a whole can read
+``mechanically_verified``. When the verdict is "fail", every basis reads
+``not_appraised`` (3.3). The first release (commit 653b391) set one basis for
+the whole component from the replay alone. Todd Kirton's reproduction on the
+RATS list (9 December 2026) showed that an L5 derived from a declared rigor
+then read as mechanically verified.
 
 Usage:
   grasp-tmif-evaluate ENDORSEMENT JWS (--jwk FILE | --jwks URL-or-FILE)
@@ -73,7 +92,8 @@ from pathlib import Path
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-# Figure 2 (draft-laurie-rats-tmif-00 S3.1): dimension -> highest valid code.
+# transparency-vector-map (draft-laurie-rats-tmif-01 section 4.2.2, and the
+# levels of section 3.1): dimension -> highest valid code.
 VECTOR_MAX = {
     "log_assurance": 2,
     "artifact_visibility": 4,
@@ -81,13 +101,35 @@ VECTOR_MAX = {
     "refval_reproducibility": 3,
     "verification_rigor": 4,
 }
-TIER_NAMES = ["L0", "L1a", "L1b", "L2", "L3", "L4", "L5"]
-TOOL_VERSION = "0.2.0"  # this tool's own number, separate from the package version
+TIER_NAMES = ["L0", "L1a", "L1b", "L2", "L3", "L4", "L5"]  # Table 1, codes 0 to 6 (3.2)
+# Table 2 (3.2), codes 0 to 3: None, Anchored Root, Deterministic Replay,
+# Formally Verified Replay.
+REPLAY_TIER_NAMES = ["none", "anchored_root", "deterministic_replay", "formally_verified_replay"]
+TOOL_VERSION = "0.3.0"  # this tool's own number, separate from the package version
+DRAFT = "draft-laurie-rats-tmif-01"
 DIMENSIONS = tuple(VECTOR_MAX)
-DETERMINISTIC_REPLAY = 3  # the refval_reproducibility code for deterministic_replay (Figure 2)
-SELF_ASSERTED = "self_asserted"
-MECHANICALLY_VERIFIED = "mechanically_verified"
-NOT_APPRAISED = "not_appraised"
+DETERMINISTIC_REPLAY = 3  # the refval_reproducibility code for deterministic_replay (3.1)
+FORMAL_IMPL_PROOF = 4  # the verification_rigor code for formal_impl_proof (3.1)
+# Section 3.3 orders the bases from weakest to strongest. This tool never
+# produces auditor_corroborated; it is listed so the order is the draft's.
+BASIS_ORDER = ("not_appraised", "self_asserted", "auditor_corroborated", "mechanically_verified")
+NOT_APPRAISED, SELF_ASSERTED, _AUDITOR_CORROBORATED, MECHANICALLY_VERIFIED = BASIS_ORDER
+# Digest-entry forms (section 4.3, Figure 3; section 4.3.1). Revision 01: alg is
+# an integer from the IANA COSE Algorithms registry and val is unpadded
+# base64url. The text-name form with a hex val is the one sequence 4 of GRASP's
+# Claimant uses, which revision 00 allowed (alg int / tstr, val bstr / tstr).
+FORM_COSE = "cose_int_base64url"
+FORM_TEXT_HEX = "text_name_hex"
+SHA256_COSE = -16
+COSE_HASH_SIZES = {-16: ("SHA-256", 32), -43: ("SHA-384", 48), -44: ("SHA-512", 64)}  # 4.3.1 examples
+# component-role-str (section 4.2.2): the six roles' JSON strings, with
+# underscores. Sequence 4 spells them as revision 00's CDDL labels, with hyphens.
+ROLES = (
+    "foundational_tcb", "isolation_guardrail", "application_logic",
+    "opaque_data_payload", "untrusted_host", "federated_remote_service",
+)
+ROLE_UNDERSCORE, ROLE_HYPHEN, ROLE_OTHER = "underscore", "hyphen", "other"
+UNTRUSTED_HOST = "untrusted_host"  # outside the TCB, so not counted as a node (5.1 item 3)
 # What this tool never checks. Printed in every appraisal, so the limits travel
 # with the result and not only with the documentation.
 NOT_CHECKED = (
@@ -96,6 +138,7 @@ NOT_CHECKED = (
     "publication_and_disclosure_timing",
     "audits",
     "formal_proofs",
+    "tcb_node_attestation_and_channels",
 )
 REQUIRED_TOP = (
     "tmif_version", "system_identifier", "system_version",
@@ -180,6 +223,81 @@ def _nonce_bits(nonce: object) -> int:
         return len(text.encode("utf-8")) * 8
 
 
+def _plain_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+# ---------------------------------------------------------------------------
+# Check 6: digest entries, in either form (4.3 Figure 3, 4.3.1)
+# ---------------------------------------------------------------------------
+
+_B64URL_ALPHABET = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _strict_b64url(text: object) -> bytes | None:
+    """Unpadded base64url (RFC 4648 section 5), or None. The value must encode
+    back to itself, so one digest has exactly one spelling: section 4.3.1 asks
+    for byte-deterministic comparisons."""
+    if not isinstance(text, str) or not _B64URL_ALPHABET.fullmatch(text) or len(text) % 4 == 1:
+        return None
+    raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+    return raw if base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") == text else None
+
+
+def _b64url_text(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _digest(form: str | None, algorithm: str | None, digest: bytes | None, problem: str | None) -> dict:
+    """``digest`` holds SHA-256 bytes this tool can compare, else None.
+    ``problem`` names a malformed entry. An entry with neither is well formed
+    under an algorithm this tool does not compute."""
+    return {"form": form, "algorithm": algorithm, "digest": digest, "problem": problem}
+
+
+def _read_cose_digest(alg: int, val: object) -> dict:
+    name, size = COSE_HASH_SIZES.get(alg, (f"COSE algorithm {alg}", None))
+    raw = _strict_b64url(val)
+    if raw is None:
+        return _digest(FORM_COSE, name, None, f"val {val!r} is not unpadded base64url (section 4.3.1)")
+    if size is not None and len(raw) != size:
+        return _digest(FORM_COSE, name, None, f"val decodes to {len(raw)} bytes, and {name} has {size}")
+    return _digest(FORM_COSE, name, raw if alg == SHA256_COSE else None, None)
+
+
+def _read_text_digest(alg: str, val: object) -> dict:
+    if not (isinstance(val, str) and re.fullmatch(r"(?:[0-9a-fA-F]{2})+", val)):
+        return _digest(FORM_TEXT_HEX, alg, None, f"val {val!r} is not hexadecimal")
+    if alg != "sha-256":
+        return _digest(FORM_TEXT_HEX, alg, None, None)
+    if len(val) != 64:
+        return _digest(FORM_TEXT_HEX, alg, None, f"val has {len(val)} hex digits, and sha-256 has 64")
+    return _digest(FORM_TEXT_HEX, alg, bytes.fromhex(val), None)
+
+
+def read_digest(entry: object) -> dict:
+    """Reads one digest-entry and says which form it was in."""
+    if not isinstance(entry, dict):
+        return _digest(None, None, None, "a digest entry is not an object")
+    alg, val = entry.get("alg"), entry.get("val")
+    if _plain_int(alg):
+        return _read_cose_digest(alg, val)
+    if isinstance(alg, str):
+        return _read_text_digest(alg, val)
+    return _digest(None, None, None, f"alg {alg!r} is neither a COSE integer nor a text name")
+
+
+def read_role(value: object) -> tuple[str | None, str]:
+    """(role, form) for a JSON component_role. The six roles of section 4.2.2
+    read in the underscore spelling or in sequence 4's hyphen spelling; any
+    other value, such as a private role URI, reads as ``other``."""
+    if isinstance(value, str) and value in ROLES:
+        return value, ROLE_UNDERSCORE
+    if isinstance(value, str) and "_" not in value and value.replace("-", "_") in ROLES:
+        return value.replace("-", "_"), ROLE_HYPHEN
+    return None, ROLE_OTHER
+
+
 # ---------------------------------------------------------------------------
 # Key selection (check 2: header kid matches the selected key)
 # ---------------------------------------------------------------------------
@@ -257,7 +375,7 @@ def verify_signature(
 
 
 # ---------------------------------------------------------------------------
-# Check 4: freshness (4.2.1, 6.3)
+# Check 4: freshness (4.3.1)
 # ---------------------------------------------------------------------------
 
 def check_freshness(endorsement: dict, now: datetime) -> dict:
@@ -300,33 +418,33 @@ def check_freshness(endorsement: dict, now: datetime) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Check 6: anti-rollback (6.3 item 2)
+# Check 7: anti-rollback (4.3.1 supersedes and sequence_number)
 # ---------------------------------------------------------------------------
 
-def check_rollback(endorsement: dict, previous_doc: dict, previous_digest: str) -> tuple[str, list[str]]:
+def check_rollback(endorsement: dict, previous_doc: dict, previous_digest: bytes) -> tuple[str, list[str]]:
+    """``previous_digest`` is the SHA-256 of the previous JWS file's bytes. A
+    supersedes entry names it in either digest form."""
     reasons: list[str] = []
     cur_seq = endorsement.get("sequence_number")
     prev_seq = previous_doc.get("sequence_number")
-
-    def _plain_int(value: object) -> bool:
-        return isinstance(value, int) and not isinstance(value, bool)
-
     if not (_plain_int(cur_seq) and _plain_int(prev_seq) and cur_seq > prev_seq):
         reasons.append(
             f"sequence_number {cur_seq!r} is not strictly greater than the previous {prev_seq!r}"
         )
     supersedes = endorsement.get("supersedes")
     names_previous = isinstance(supersedes, list) and any(
-        isinstance(entry, dict) and str(entry.get("val", "")).lower() == previous_digest.lower()
-        for entry in supersedes
+        read_digest(entry)["digest"] == previous_digest for entry in supersedes
     )
     if not names_previous:
-        reasons.append(f"supersedes does not name the previous JWS digest {previous_digest}")
+        reasons.append(
+            "supersedes does not name the previous JWS digest (SHA-256 "
+            f"{previous_digest.hex()}, base64url {_b64url_text(previous_digest)})"
+        )
     return ("ok" if not reasons else "fail"), reasons
 
 
 # ---------------------------------------------------------------------------
-# Checks 7 + 8: transparency-vector range and the embargo field
+# Checks 8 + 9: transparency-vector range, the redaction flag, the embargo field
 # ---------------------------------------------------------------------------
 
 def check_vector(vector: object) -> list[str]:
@@ -335,53 +453,64 @@ def check_vector(vector: object) -> list[str]:
     problems: list[str] = []
     for key, hi in VECTOR_MAX.items():
         value = vector.get(key)
-        if not (isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= hi):
+        if not (_plain_int(value) and 0 <= value <= hi):
             problems.append(f"transparency_vector.{key} = {value!r} is not an integer in [0, {hi}]")
-    if vector.get("disclosure_timing") == 2 and not (
-        isinstance(vector.get("max_embargo_seconds"), int)
-        and not isinstance(vector.get("max_embargo_seconds"), bool)
-    ):
+    redacted = vector.get("record_bundle_redacted")
+    if redacted is not None and not isinstance(redacted, bool):
+        problems.append(
+            f"transparency_vector.record_bundle_redacted = {redacted!r} is not a boolean (section 4.2.2)"
+        )
+    if vector.get("disclosure_timing") == 2 and not _plain_int(vector.get("max_embargo_seconds")):
         problems.append(
             "max_embargo_seconds must be an integer when disclosure_timing is 2 "
-            "(embargoed_retrospective, Figure 2)"
+            "(embargoed_retrospective, section 4.2.2)"
         )
     return problems
 
 
 # ---------------------------------------------------------------------------
-# Check 9: Table 1 derived tier (3.2)
+# Check 10: Table 1 derived tier and Table 2 record-replay tier (3.2)
 # ---------------------------------------------------------------------------
 
 def derive_tier(vector: dict) -> int:
-    """Table 1 (draft-laurie-rats-tmif-00 S3.2): the highest tier whose every
-    minimum vector predicate holds. ``vector`` must already be range-valid.
-    ``tier_dimensions`` below mirrors these predicates: change both together."""
-    lg = vector["log_assurance"]
-    vis = vector["artifact_visibility"]
-    tim = vector["disclosure_timing"]
-    rep = vector["refval_reproducibility"]
-    rig = vector["verification_rigor"]
-
-    tier = 0
+    """Table 1 (draft-laurie-rats-tmif-01 section 3.2): the highest tier whose
+    every minimum vector predicate holds. Revision 01 has no record-layer
+    route to L4, so each tier implies every lower one (section 3.2).
+    ``vector`` must already be range-valid. ``tier_dimensions`` below mirrors
+    these predicates: change both together."""
+    lg, vis, tim, rep, rig = (vector[dim] for dim in DIMENSIONS)
+    l1a = lg >= 1 and vis >= 1
     l1b = lg == 2 and vis >= 1
-    if lg >= 1 and vis >= 1:
-        tier = 1  # L1a
-    if l1b:
-        tier = 2  # L1b
-    if l1b and (vis >= 3 or (vis == 2 and rig >= 2)):
-        tier = 3  # L2
-    if l1b and vis == 4 and tim >= 2:
-        tier = 4  # L3
-    l4 = (tier >= 4 and tim == 3 and rep == 2) or (l1b and vis >= 3 and tim >= 2 and rep == 3)
-    if l4:
-        tier = 5  # L4 (build-layer or record-layer; both derive the same code)
-    if l4 and rig >= 4:
-        tier = 6  # L5
-    return tier
+    l2 = l1b and (vis >= 3 or (vis == 2 and rig >= 2))
+    l3 = l1b and vis == 4 and tim >= 2
+    l4 = l3 and tim == 3 and rep == 2  # reproducible_build, exactly
+    l5 = l4 and rig == FORMAL_IMPL_PROOF
+    for code, holds in ((6, l5), (5, l4), (4, l3), (3, l2), (2, l1b), (1, l1a)):
+        if holds:
+            return code
+    return 0  # L0
+
+
+def derive_record_replay_tier(vector: dict, names_root: bool) -> int:
+    """Table 2 (section 3.2): the record-replay tier, 0 to 3. Tier 1 is for "a
+    runtime record-chain component whose root commitment is logged"; this tool
+    reads that as a component naming at least one runtime_record_root
+    (``names_root``). Tiers 2 and 3 read the vector alone, as Table 2 states.
+    ``vector`` must already be range-valid. ``record_replay_tier_dimensions``
+    mirrors these predicates: change both together."""
+    lg, vis, tim, rep, rig = (vector[dim] for dim in DIMENSIONS)
+    replay = lg == 2 and vis >= 3 and tim >= 2 and rep == DETERMINISTIC_REPLAY
+    if replay and rig == FORMAL_IMPL_PROOF:
+        return 3  # Formally Verified Replay
+    if replay:
+        return 2  # Deterministic Replay
+    if names_root and lg >= 1 and vis >= 1:
+        return 1  # Anchored Root
+    return 0  # None
 
 
 # ---------------------------------------------------------------------------
-# Evidentiary basis (3.3): one per dimension, then the weakest behind a tier
+# Evidentiary basis (3.3): one per dimension, then the weakest behind the tiers
 # ---------------------------------------------------------------------------
 
 def tier_dimensions(vector: dict, tier: int) -> tuple[str, ...]:
@@ -401,6 +530,12 @@ def tier_dimensions(vector: dict, tier: int) -> tuple[str, ...]:
     return tuple(dims)
 
 
+def record_replay_tier_dimensions(tier: int) -> tuple[str, ...]:
+    """The dimensions that the Table 2 predicates of ``tier`` read, in vector
+    order. It mirrors ``derive_record_replay_tier``."""
+    return {0: (), 1: DIMENSIONS[:2], 2: DIMENSIONS[:4], 3: DIMENSIONS}[tier]
+
+
 def dimension_basis(vector: dict, replayed: bool) -> dict[str, str]:
     """One basis per dimension. Only refval_reproducibility can be demonstrated
     here, and only for a declared deterministic_replay (3) whose every named
@@ -412,26 +547,81 @@ def dimension_basis(vector: dict, replayed: bool) -> dict[str, str]:
 
 
 def weakest_basis(bases: list[str]) -> str:
-    """A set of claims is only as well founded as its least founded member. An
-    empty set demonstrates nothing, so L0, which reads no dimension, is
-    self_asserted too. Any value other than mechanically_verified counts as
-    the weaker one."""
-    if bases and all(b == MECHANICALLY_VERIFIED for b in bases):
-        return MECHANICALLY_VERIFIED
-    return SELF_ASSERTED
+    """The weakest basis in the order of section 3.3. A set of claims is only
+    as well founded as its least founded member. An empty set demonstrates
+    nothing, so a component at L0 and record-replay tier 0, which read no
+    dimension, is self_asserted too."""
+    if not bases:
+        return SELF_ASSERTED
+    return min(bases, key=lambda b: BASIS_ORDER.index(b) if b in BASIS_ORDER else 0)
 
 
 # ---------------------------------------------------------------------------
-# Checks 7-10 combined per component
+# Checks 6 and 11 per component: reference measurements and replay
 # ---------------------------------------------------------------------------
 
-def check_component(component: object, chain_roots: dict[int, str] | None, chain_given: bool) -> tuple[dict, list[str]]:
+def _root_status(read: dict, computed: set[bytes] | None) -> str:
+    if read["problem"]:
+        return "malformed"
+    if read["digest"] is None:
+        return "unsupported_algorithm"
+    if computed is None:
+        return "not_checked"
+    return "matched" if read["digest"] in computed else "unmatched"
+
+
+def check_references(cid: str, component: dict, computed: set[bytes] | None) -> tuple[list[dict], list[str], list[str]]:
+    """Reads every reference measurement, and compares each SHA-256
+    runtime_record_root with the roots re-derived from --chain (``computed``
+    is None when no chain was given). Returns (roots, reasons, notes)."""
+    roots: list[dict] = []
+    reasons: list[str] = []
+    notes: list[str] = []
+    for ref in component.get("reference_measurements") or []:
+        read = read_digest(ref)
+        if read["problem"]:
+            reasons.append(f"component {cid}: reference measurement: {read['problem']}")
+        if not isinstance(ref, dict) or ref.get("measurement_source") != "runtime_record_root":
+            continue
+        status = _root_status(read, computed)
+        if status == "unmatched":
+            reasons.append(f"component {cid}: runtime_record_root {ref.get('val')} did not re-derive from --chain")
+        if status == "unsupported_algorithm":
+            notes.append(
+                f"component {cid}: a runtime_record_root uses {read['algorithm']}; this tool computes "
+                "SHA-256 roots only, so it did not compare that root"
+            )
+        roots.append({"alg": ref.get("alg"), "val": ref.get("val"), "digest_form": read["form"], "status": status})
+    return roots, reasons, notes
+
+
+def _stated_tier_reasons(cid: str, component: dict, tiers: tuple[int, int] | None) -> list[str]:
+    if tiers is None:
+        return []
+    reasons = []
+    for field, computed, names in (
+        ("derived_tier", tiers[0], TIER_NAMES), ("record_replay_tier", tiers[1], REPLAY_TIER_NAMES),
+    ):
+        stated = component.get(field)
+        if stated is not None and not (_plain_int(stated) and stated == computed):
+            reasons.append(
+                f"component {cid}: stated {field} {stated!r} disagrees with the computed "
+                f"{names[computed]} ({computed}) — the computed value is never overridden by the claim"
+            )
+    return reasons
+
+
+def _union_in_vector_order(*groups: tuple[str, ...]) -> list[str]:
+    wanted = set().union(*groups)
+    return [dim for dim in DIMENSIONS if dim in wanted]
+
+
+def check_component(component: object, computed: set[bytes] | None) -> tuple[dict, list[str], list[str]]:
     if not isinstance(component, dict):
-        return {"component_identifier": None}, ["a component entry is not an object"]
+        return {"component_identifier": None}, ["a component entry is not an object"], []
 
     cid = component.get("component_identifier", "<unidentified component>")
     reasons: list[str] = []
-
     missing = [f for f in REQUIRED_COMPONENT if f not in component]
     if missing:
         reasons.append(f"component {cid}: missing required field(s) {', '.join(missing)}")
@@ -441,50 +631,117 @@ def check_component(component: object, chain_roots: dict[int, str] | None, chain
     reasons += [f"component {cid}: {problem}" for problem in vector_problems]
     vector_out = raw_vector if isinstance(raw_vector, dict) else {}
 
-    tier = derive_tier(vector_out) if not vector_problems else None
-    stated_tier = component.get("derived_tier")
-    if tier is not None and stated_tier is not None and stated_tier != tier:
-        reasons.append(
-            f"component {cid}: stated derived_tier {stated_tier} disagrees with the computed "
-            f"{TIER_NAMES[tier]} ({tier}) — the computed value is never overridden by the claim"
-        )
+    roots, root_reasons, notes = check_references(cid, component, computed)
+    reasons += root_reasons
+    tiers = None
+    if not vector_problems:
+        tiers = (derive_tier(vector_out), derive_record_replay_tier(vector_out, bool(roots)))
+    reasons += _stated_tier_reasons(cid, component, tiers)
 
-    roots_out: list[dict] = []
-    any_roots = False
-    all_matched = True
-    computed = {root.lower() for root in chain_roots.values()} if chain_roots else set()
-    for ref in component.get("reference_measurements") or []:
-        if not isinstance(ref, dict) or ref.get("measurement_source") != "runtime_record_root":
-            continue
-        any_roots = True
-        claimed = str(ref.get("val", ""))
-        if not chain_given:
-            status = "not_checked"
-        elif claimed.lower() in computed:
-            status = "matched"
-        else:
-            status = "unmatched"
-            all_matched = False
-            reasons.append(f"component {cid}: runtime_record_root {claimed} did not re-derive from --chain")
-        roots_out.append({"alg": ref.get("alg"), "val": ref.get("val"), "status": status})
-
-    replayed = any_roots and chain_given and all_matched
+    replayed = bool(roots) and all(root["status"] == "matched" for root in roots)
     per_dimension = dimension_basis(vector_out, replayed)
-    reads = tier_dimensions(vector_out, tier) if tier is not None else None
-    basis = weakest_basis([per_dimension[dim] for dim in reads or ()])
+    reads = tier_dimensions(vector_out, tiers[0]) if tiers else None
+    replay_reads = record_replay_tier_dimensions(tiers[1]) if tiers else None
+    relied_on = _union_in_vector_order(reads or (), replay_reads or ())
+    _, role_form = read_role(component.get("component_role"))
 
     return {
         "component_identifier": cid,
         "component_version": component.get("component_version"),
+        "component_role": component.get("component_role"),
+        "component_role_form": role_form,
         "transparency_vector": vector_out,
-        "dimension_basis": per_dimension,
-        "derived_tier": tier,
-        "derived_tier_name": TIER_NAMES[tier] if tier is not None else None,
+        "record_bundle_redacted": vector_out.get("record_bundle_redacted"),
+        "derived_tier": tiers[0] if tiers else None,
+        "derived_tier_name": TIER_NAMES[tiers[0]] if tiers else None,
         "tier_dimensions": list(reads) if reads is not None else None,
-        "stated_derived_tier": stated_tier,
-        "verification_basis": basis,
-        "runtime_record_roots": roots_out,
-    }, reasons
+        "stated_derived_tier": component.get("derived_tier"),
+        "record_replay_tier": tiers[1] if tiers else None,
+        "record_replay_tier_name": REPLAY_TIER_NAMES[tiers[1]] if tiers else None,
+        "record_replay_tier_dimensions": list(replay_reads) if replay_reads is not None else None,
+        "stated_record_replay_tier": component.get("record_replay_tier"),
+        "basis_dimensions": relied_on if tiers else None,
+        "verification_basis_by_dimension": per_dimension,
+        "verification_basis": weakest_basis([per_dimension[dim] for dim in relied_on]),
+        "runtime_record_roots": roots,
+    }, reasons, notes
+
+
+# ---------------------------------------------------------------------------
+# Notes: the role spelling (4.2.2) and the TCB node count (4.3, 5.1 item 3)
+# ---------------------------------------------------------------------------
+
+def count_tcb_nodes(components: list) -> tuple[int, bool]:
+    """Section 5.1 item 3: the distinct TCB nodes across the components and
+    every nested submodule, leaving out untrusted_host. Returns (count,
+    whether any submodule exists)."""
+    seen: set[str] = set()
+    count, nested = 0, False
+    stack = list(components)
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, dict):
+            continue
+        submodules = node.get("submodules")
+        if isinstance(submodules, list) and submodules:
+            nested = True
+            stack.extend(submodules)
+        node_id = node.get("component_identifier")
+        if read_role(node.get("component_role"))[0] == UNTRUSTED_HOST or node_id in seen:
+            continue
+        if isinstance(node_id, str):
+            seen.add(node_id)
+        count += 1
+    return count, nested
+
+
+def check_node_count(endorsement: dict, components: list) -> tuple[dict, list[str], list[str]]:
+    """The comment in Figure 3 (section 4.3) marks total_tcb_node_count as
+    required when more than one TCB node or nested submodules exist; section
+    5.1 item 3 ties the rule to plaintext data that crosses several nodes.
+    Absent or disagreeing, a Verifier then sets all_tcb_nodes_attested to
+    false. This tool attests no node, so it reports and never fails here."""
+    declared = endorsement.get("total_tcb_node_count")
+    counted, nested = count_tcb_nodes(components)
+    if declared is None:
+        status = "absent" if counted > 1 or nested else "not_required"
+    elif not (_plain_int(declared) and declared >= 0):
+        return ({"declared": declared, "counted": counted, "status": "invalid"},
+                [f"total_tcb_node_count {declared!r} is not an unsigned integer (section 4.3)"], [])
+    else:
+        status = "agrees" if declared == counted else "disagrees"
+    notes = []
+    if status in ("absent", "disagrees"):
+        said = "is absent" if status == "absent" else f"is {declared}"
+        notes.append(
+            f"total_tcb_node_count {said}, and this tool counts {counted} TCB node(s) across the "
+            "components and their submodules, leaving out untrusted_host (section 5.1 item 3). A Verifier "
+            "that treats these as nodes sets all_tcb_nodes_attested to false; this tool attests no node "
+            "and does not compute that field"
+        )
+    return {"declared": declared, "counted": counted, "status": status}, [], notes
+
+
+def role_notes(components_out: list[dict]) -> list[str]:
+    by_form: dict[str, list[str]] = {}
+    for comp in components_out:
+        if "component_role_form" in comp:
+            by_form.setdefault(comp["component_role_form"], []).append(str(comp.get("component_role")))
+    notes = []
+    if ROLE_HYPHEN in by_form:
+        notes.append(
+            f"{len(by_form[ROLE_HYPHEN])} component(s) spell component_role with hyphens "
+            f"({', '.join(sorted(set(by_form[ROLE_HYPHEN])))}), as sequence 4 of GRASP's Claimant does. "
+            "Revision 01 spells the six roles with underscores (section 4.2.2), and section 5.2 says a "
+            "Verifier MUST reject a defined role written in another spelling. This tool still reads the "
+            "hyphen form, so that earlier documents stay checkable"
+        )
+    if ROLE_OTHER in by_form:
+        notes.append(
+            f"{len(by_form[ROLE_OTHER])} component(s) name a role that is none of the six of section 4.2.2 "
+            f"({', '.join(sorted(set(by_form[ROLE_OTHER])))}); this tool applies no role rule to it"
+        )
+    return notes
 
 
 # ---------------------------------------------------------------------------
@@ -543,13 +800,13 @@ def chain_leaf(line: bytes) -> bytes:
     return _leaf_hash(line)
 
 
-def load_chain_roots(source: str, prefixes: list[int]) -> dict[int, str]:
+def load_chain_roots(source: str, prefixes: list[int]) -> dict[int, bytes]:
     data = _load_bytes(source)
     leaves = [chain_leaf(line) for line in _iter_chain_lines(data)]
-    roots: dict[int, str] = {}
+    roots: dict[int, bytes] = {}
     for n in prefixes:
         if 0 < n <= len(leaves):
-            roots[n] = _tree_hash(leaves[:n]).hex()
+            roots[n] = _tree_hash(leaves[:n])
     return roots
 
 
@@ -569,12 +826,13 @@ def appraise(
     key_location: str,
     key_mode: str,
     previous_doc: dict | None,
-    previous_digest: str | None,
-    chain_roots: dict[int, str] | None,
-    chain_given: bool,
+    previous_digest: bytes | None,
+    chain_roots: dict[int, bytes] | None,
     now: datetime,
 ) -> dict:
+    """``chain_roots`` is None when no --chain was given."""
     reasons: list[str] = []
+    notes: list[str] = []
 
     sig = verify_signature(raw_json, header_b64, payload_b64, sig_b64, header, key_candidate)
     reasons += [f"signature: {r}" for r in sig["reasons"]]
@@ -592,6 +850,21 @@ def appraise(
         if bits < 64:
             reasons.append(f"nonce carries fewer than 64 bits (~{bits})")
 
+    supersedes = endorsement.get("supersedes")
+    supersedes_out: list[dict] = []
+    if isinstance(supersedes, list):
+        for entry in supersedes:
+            read = read_digest(entry)
+            if read["problem"]:
+                reasons.append(f"supersedes: {read['problem']}")
+            supersedes_out.append({
+                "alg": entry.get("alg") if isinstance(entry, dict) else None,
+                "val": entry.get("val") if isinstance(entry, dict) else None,
+                "digest_form": read["form"],
+            })
+    elif supersedes is not None:
+        reasons.append("supersedes is present but is not a list")
+
     if previous_doc is not None:
         assert previous_digest is not None
         rollback_status, rollback_reasons = check_rollback(endorsement, previous_doc, previous_digest)
@@ -600,26 +873,37 @@ def appraise(
         rollback_status = "skipped"
 
     raw_components = endorsement.get("components")
-    components_out: list[dict] = []
-    if isinstance(raw_components, list):
-        for component in raw_components:
-            comp_out, comp_reasons = check_component(component, chain_roots, chain_given)
-            components_out.append(comp_out)
-            reasons += comp_reasons
-    elif "components" in endorsement:
+    components = raw_components if isinstance(raw_components, list) else []
+    if "components" in endorsement and not isinstance(raw_components, list):
         reasons.append("components is present but is not a list")
+    computed = set(chain_roots.values()) if chain_roots is not None else None
+    components_out: list[dict] = []
+    for component in components:
+        comp_out, comp_reasons, comp_notes = check_component(component, computed)
+        components_out.append(comp_out)
+        reasons += comp_reasons
+        notes += comp_notes
+    notes = role_notes(components_out) + notes
+
+    node_count, node_reasons, node_notes = check_node_count(endorsement, components)
+    reasons += node_reasons
+    notes += node_notes
 
     if reasons:
         # A failed appraisal establishes nothing, so no component keeps a
-        # basis. The per-root statuses stay: they are measurements.
+        # basis (section 3.3). The per-root statuses stay: they are
+        # measurements.
         for comp_out in components_out:
             if "verification_basis" in comp_out:
                 comp_out["verification_basis"] = NOT_APPRAISED
-                comp_out["dimension_basis"] = {dim: NOT_APPRAISED for dim in DIMENSIONS}
+                comp_out["verification_basis_by_dimension"] = {dim: NOT_APPRAISED for dim in DIMENSIONS}
 
+    digest_forms = {entry["digest_form"] for entry in supersedes_out}
+    digest_forms |= {root["digest_form"] for comp in components_out for root in comp.get("runtime_record_roots", [])}
     return {
         "tool": "grasp-tmif-evaluate",
         "tool_version": TOOL_VERSION,
+        "draft": DRAFT,
         "tmif_version": endorsement.get("tmif_version"),
         "system_identifier": endorsement.get("system_identifier"),
         "system_version": endorsement.get("system_version"),
@@ -631,7 +915,14 @@ def appraise(
         },
         "freshness": {k: v for k, v in fresh.items() if k != "reasons"},
         "rollback": rollback_status,
+        "supersedes": supersedes_out,
+        "total_tcb_node_count": node_count,
+        "forms_read": {
+            "digest_entries": sorted(form for form in digest_forms if form),
+            "component_roles": sorted({c["component_role_form"] for c in components_out if "component_role_form" in c}),
+        },
         "components": components_out,
+        "notes": notes,
         "not_checked": list(NOT_CHECKED),
         "verdict": "pass" if not reasons else "fail",
         "reasons": reasons,
@@ -655,7 +946,7 @@ def _parse_prefixes(chain_arg: str | None, prefixes_arg: str | None) -> list[int
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="grasp-tmif-evaluate",
-        description="Appraise a standalone TMIF endorsement as a Verifier would (draft-laurie-rats-tmif-00).",
+        description=f"Appraise a standalone TMIF endorsement as a Verifier would ({DRAFT}).",
     )
     parser.add_argument("endorsement", help="the tmif-endorsement JSON — a local path or an https:// URL")
     parser.add_argument("jws", help="the compact JWS over the endorsement — a local path or an https:// URL")
@@ -695,7 +986,7 @@ def main(argv: list[str] | None = None) -> int:
             previous_doc = json.loads(_b64url_decode(previous_payload_b64))
             if not isinstance(previous_doc, dict):
                 raise InputError("--previous payload is not a JSON object")
-            previous_digest = hashlib.sha256(previous_bytes).hexdigest()
+            previous_digest = hashlib.sha256(previous_bytes).digest()
 
         chain_roots = load_chain_roots(args.chain, prefixes) if args.chain else None
     except (InputError, ValueError) as exc:
@@ -715,7 +1006,6 @@ def main(argv: list[str] | None = None) -> int:
         previous_doc=previous_doc,
         previous_digest=previous_digest,
         chain_roots=chain_roots,
-        chain_given=bool(args.chain),
         now=now,
     )
     print(json.dumps(result, indent=2))

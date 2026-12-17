@@ -1,5 +1,5 @@
 {
-  "draft": "draft-laurie-rats-tmif-00",
+  "draft": "draft-laurie-rats-tmif-01",
   "key": "test-key.jwk.json",
   "roots": {
     "3": "f34375a02683843694de9c5ea3e725aca345f8cd9ae6df7d451a1794a9d7feb0",
@@ -8,7 +8,7 @@
   "cases": [
     {
       "case": "baseline",
-      "why": "Both roots re-derive. The replay is verified; the tier still rests on declared values.",
+      "why": "Both roots re-derive. The replay is verified; the tiers still rest on declared values.",
       "endorsement": "endorsement-rigor-1.json",
       "jws": "endorsement-rigor-1.jws",
       "chain": "chain-full.jsonl",
@@ -17,22 +17,28 @@
       "expect": {
         "exit": 0,
         "verdict": "pass",
-        "derived_tier": 5,
-        "derived_tier_name": "L4",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 2,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility"
         ],
-        "verification_basis": "self_asserted",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "self_asserted",
           "artifact_visibility": "self_asserted",
           "disclosure_timing": "self_asserted",
           "refval_reproducibility": "mechanically_verified",
           "verification_rigor": "self_asserted"
         },
+        "verification_basis": "self_asserted",
         "root_status": [
           "matched",
           "matched"
@@ -41,7 +47,7 @@
     },
     {
       "case": "rigor_4",
-      "why": "The declared-rigor case. A typed rigor of 4 lifts the tier to L5; nothing checked a proof.",
+      "why": "The declared-rigor case. A typed rigor of 4 lifts the record-replay tier to 3; nothing checked a proof.",
       "endorsement": "endorsement-rigor-4.json",
       "jws": "endorsement-rigor-4.jws",
       "chain": "chain-full.jsonl",
@@ -50,23 +56,29 @@
       "expect": {
         "exit": 0,
         "verdict": "pass",
-        "derived_tier": 6,
-        "derived_tier_name": "L5",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 3,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility",
           "verification_rigor"
         ],
-        "verification_basis": "self_asserted",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "self_asserted",
           "artifact_visibility": "self_asserted",
           "disclosure_timing": "self_asserted",
           "refval_reproducibility": "mechanically_verified",
           "verification_rigor": "self_asserted"
         },
+        "verification_basis": "self_asserted",
         "root_status": [
           "matched",
           "matched"
@@ -84,22 +96,28 @@
       "expect": {
         "exit": 0,
         "verdict": "pass",
-        "derived_tier": 5,
-        "derived_tier_name": "L4",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 2,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility"
         ],
-        "verification_basis": "self_asserted",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "self_asserted",
           "artifact_visibility": "self_asserted",
           "disclosure_timing": "self_asserted",
           "refval_reproducibility": "self_asserted",
           "verification_rigor": "self_asserted"
         },
+        "verification_basis": "self_asserted",
         "root_status": [
           "not_checked",
           "not_checked"
@@ -117,23 +135,29 @@
       "expect": {
         "exit": 0,
         "verdict": "pass",
-        "derived_tier": 6,
-        "derived_tier_name": "L5",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 3,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility",
           "verification_rigor"
         ],
-        "verification_basis": "self_asserted",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "self_asserted",
           "artifact_visibility": "self_asserted",
           "disclosure_timing": "self_asserted",
           "refval_reproducibility": "self_asserted",
           "verification_rigor": "self_asserted"
         },
+        "verification_basis": "self_asserted",
         "root_status": [
           "not_checked",
           "not_checked"
@@ -151,22 +175,28 @@
       "expect": {
         "exit": 1,
         "verdict": "fail",
-        "derived_tier": 5,
-        "derived_tier_name": "L4",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 2,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility"
         ],
-        "verification_basis": "not_appraised",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "not_appraised",
           "artifact_visibility": "not_appraised",
           "disclosure_timing": "not_appraised",
           "refval_reproducibility": "not_appraised",
           "verification_rigor": "not_appraised"
         },
+        "verification_basis": "not_appraised",
         "root_status": [
           "unmatched",
           "unmatched"
@@ -184,23 +214,29 @@
       "expect": {
         "exit": 1,
         "verdict": "fail",
-        "derived_tier": 6,
-        "derived_tier_name": "L5",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 3,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility",
           "verification_rigor"
         ],
-        "verification_basis": "not_appraised",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "not_appraised",
           "artifact_visibility": "not_appraised",
           "disclosure_timing": "not_appraised",
           "refval_reproducibility": "not_appraised",
           "verification_rigor": "not_appraised"
         },
+        "verification_basis": "not_appraised",
         "root_status": [
           "unmatched",
           "unmatched"
@@ -218,23 +254,29 @@
       "expect": {
         "exit": 1,
         "verdict": "fail",
-        "derived_tier": 6,
-        "derived_tier_name": "L5",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 3,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility",
           "verification_rigor"
         ],
-        "verification_basis": "not_appraised",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "not_appraised",
           "artifact_visibility": "not_appraised",
           "disclosure_timing": "not_appraised",
           "refval_reproducibility": "not_appraised",
           "verification_rigor": "not_appraised"
         },
+        "verification_basis": "not_appraised",
         "root_status": [
           "matched",
           "matched"
@@ -252,23 +294,29 @@
       "expect": {
         "exit": 1,
         "verdict": "fail",
-        "derived_tier": 6,
-        "derived_tier_name": "L5",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 3,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility",
           "verification_rigor"
         ],
-        "verification_basis": "not_appraised",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "not_appraised",
           "artifact_visibility": "not_appraised",
           "disclosure_timing": "not_appraised",
           "refval_reproducibility": "not_appraised",
           "verification_rigor": "not_appraised"
         },
+        "verification_basis": "not_appraised",
         "root_status": [
           "matched",
           "matched"
@@ -289,14 +337,17 @@
         "derived_tier": null,
         "derived_tier_name": null,
         "tier_dimensions": null,
-        "verification_basis": "not_appraised",
-        "dimension_basis": {
+        "record_replay_tier": null,
+        "record_replay_tier_dimensions": null,
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "not_appraised",
           "artifact_visibility": "not_appraised",
           "disclosure_timing": "not_appraised",
           "refval_reproducibility": "not_appraised",
           "verification_rigor": "not_appraised"
         },
+        "verification_basis": "not_appraised",
         "root_status": [
           "matched",
           "matched"
@@ -305,31 +356,37 @@
     },
     {
       "case": "redacted_bundle",
-      "why": "Two rows are redacted and keep leaf_sha256. Both roots re-derive unchanged.",
-      "endorsement": "endorsement-rigor-1.json",
-      "jws": "endorsement-rigor-1.jws",
+      "why": "Two rows are redacted and keep leaf_sha256. Both roots re-derive unchanged, and the endorsement declares record_bundle_redacted (section 3.1.1).",
+      "endorsement": "endorsement-rigor-1-redacted.json",
+      "jws": "endorsement-rigor-1-redacted.jws",
       "chain": "chain-redacted.jsonl",
       "prefixes": "3,5",
       "now": "2026-12-12T12:00:00Z",
       "expect": {
         "exit": 0,
         "verdict": "pass",
-        "derived_tier": 5,
-        "derived_tier_name": "L4",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 2,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility"
         ],
-        "verification_basis": "self_asserted",
-        "dimension_basis": {
+        "record_bundle_redacted": true,
+        "verification_basis_by_dimension": {
           "log_assurance": "self_asserted",
           "artifact_visibility": "self_asserted",
           "disclosure_timing": "self_asserted",
           "refval_reproducibility": "mechanically_verified",
           "verification_rigor": "self_asserted"
         },
+        "verification_basis": "self_asserted",
         "root_status": [
           "matched",
           "matched"
@@ -347,22 +404,28 @@
       "expect": {
         "exit": 1,
         "verdict": "fail",
-        "derived_tier": 5,
-        "derived_tier_name": "L4",
+        "derived_tier": 3,
+        "derived_tier_name": "L2",
         "tier_dimensions": [
+          "log_assurance",
+          "artifact_visibility"
+        ],
+        "record_replay_tier": 2,
+        "record_replay_tier_dimensions": [
           "log_assurance",
           "artifact_visibility",
           "disclosure_timing",
           "refval_reproducibility"
         ],
-        "verification_basis": "not_appraised",
-        "dimension_basis": {
+        "record_bundle_redacted": null,
+        "verification_basis_by_dimension": {
           "log_assurance": "not_appraised",
           "artifact_visibility": "not_appraised",
           "disclosure_timing": "not_appraised",
           "refval_reproducibility": "not_appraised",
           "verification_rigor": "not_appraised"
         },
+        "verification_basis": "not_appraised",
         "root_status": [
           "matched",
           "unmatched"

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 CodeTonight SA
 """Tests for ``tools/grasp-tmif-evaluate`` — a standalone TMIF endorsement
-Verifier (draft-laurie-rats-tmif-00). The tool itself is Apache-2.0 (see its
+Verifier (draft-laurie-rats-tmif-01). The tool itself is Apache-2.0 (see its
 own header and the README Licence section); these AGPL-3.0 tests exercise it
 black-box, through ``subprocess``, parsing the single JSON appraisal on
 stdout — no import of the tool's internals, so the test proves exactly what
-a real Evaluator running the published command would see. The one exception
-is the last test, which imports the tool to sweep every vector.
+a real Evaluator running the published command would see. The exceptions
+are the last tests, which import the tool to sweep every vector.
 
 Every synthetic fixture is signed with a throwaway Ed25519 key generated for
 this module only — never a real GRASP signing key, never ``~/.grasp`` state.
@@ -84,6 +84,22 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def _b64url_decode(text: str) -> bytes:
+    import base64
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+# The two digest-entry forms the tool reads: revision 01's (section 4.3.1: alg
+# -16, val unpadded base64url) and the one sequence 4 of the Claimant uses.
+COSE, TEXT_HEX = "cose_int_base64url", "text_name_hex"
+
+
+def _digest_entry(raw: bytes, form: str, **extra: str) -> dict:
+    if form == COSE:
+        return {"alg": -16, "val": _b64url(raw), **extra}
+    return {"alg": "sha-256", "val": raw.hex(), **extra}
+
+
 def _sign(doc: dict, key: Ed25519PrivateKey, kid: str) -> tuple[bytes, str]:
     """Returns (payload_bytes, compact_jws_text). ``payload_bytes`` is also
     the exact bytes a caller writes as the endorsement .json file, so check 1
@@ -147,7 +163,7 @@ def _base_doc(**overrides) -> dict:
             {
                 "component_identifier": "urn:test:component:a",
                 "component_version": "1.0.0",
-                "component_role": "application-logic",
+                "component_role": "application_logic",
                 "transparency_vector": {
                     "log_assurance": 1,
                     "artifact_visibility": 1,
@@ -177,11 +193,16 @@ def test_published_claimant_passes():
     assert result["signature"]["verified"] is True
     by_id = {c["component_identifier"]: c for c in result["components"]}
     # Grounded in the real document: grasp-engine/-verifier claim log_assurance 0
-    # (L0); the decision-chain component's witnessed_log + deterministic_replay
-    # vector derives L4 under Table 1, even though the document states no tier.
-    assert by_id["urn:codetonight:component:grasp-engine"]["derived_tier_name"] == "L0"
-    assert by_id["urn:codetonight:component:grip-public-decision-chain"]["derived_tier_name"] == "L4"
+    # (L0, record-replay tier 0). The decision chain's (2, 3, 3, 3, 1) derives L2
+    # under revision 01's Table 1, which needs public_source for L3, and
+    # record-replay tier 2 under Table 2. The document states neither tier.
+    engine = by_id["urn:codetonight:component:grasp-engine"]
+    chain = by_id["urn:codetonight:component:grip-public-decision-chain"]
+    assert (engine["derived_tier_name"], engine["record_replay_tier"]) == ("L0", 0)
+    assert (chain["derived_tier"], chain["derived_tier_name"]) == (3, "L2")
+    assert (chain["record_replay_tier"], chain["record_replay_tier_name"]) == (2, "deterministic_replay")
     assert all(c["stated_derived_tier"] is None for c in result["components"])
+    assert all(c["stated_record_replay_tier"] is None for c in result["components"])
 
 
 def test_published_claimant_without_a_chain_is_all_declared():
@@ -192,12 +213,32 @@ def test_published_claimant_without_a_chain_is_all_declared():
         str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
     )
     assert {c["verification_basis"] for c in result["components"]} == {"self_asserted"}
-    assert {b for c in result["components"] for b in c["dimension_basis"].values()} == {"self_asserted"}
-    assert result["tool_version"] == "0.2.0"
+    assert {
+        b for c in result["components"] for b in c["verification_basis_by_dimension"].values()
+    } == {"self_asserted"}
+    assert result["tool_version"] == "0.3.0"
     assert "anchor_proofs" in result["not_checked"]
     reads = {c["component_identifier"]: c["tier_dimensions"] for c in result["components"]}
     assert reads["urn:codetonight:component:grasp-engine"] == []
-    assert reads["urn:codetonight:component:grip-public-decision-chain"] == [_LG, _VIS, _TIM, _REP]
+    assert reads["urn:codetonight:component:grip-public-decision-chain"] == [_LG, _VIS]
+    chain = result["components"][2]
+    assert chain["record_replay_tier_dimensions"] == [_LG, _VIS, _TIM, _REP]
+    assert chain["basis_dimensions"] == [_LG, _VIS, _TIM, _REP]
+
+
+def test_published_claimant_is_read_in_the_forms_of_sequence_4():
+    """Sequence 4 predates revision 01: text-name hex digests and hyphenated
+    roles, and no total_tcb_node_count. It stays checkable, and the appraisal
+    says which forms it read and that the node count is absent."""
+    result, code = _appraise(
+        str(REAL_JSON), str(REAL_JWS), "--jwk", str(REAL_JWK), "--now", "2026-12-15T00:00:00Z",
+    )
+    assert code == 0
+    assert result["forms_read"] == {"digest_entries": [TEXT_HEX], "component_roles": ["hyphen"]}
+    assert [entry["digest_form"] for entry in result["supersedes"]] == [TEXT_HEX]
+    assert result["total_tcb_node_count"] == {"declared": None, "counted": 3, "status": "absent"}
+    assert any("total_tcb_node_count is absent" in note for note in result["notes"])
+    assert any("hyphens" in note and "section 5.2" in note for note in result["notes"])
 
 
 # The five dimensions, in vector order.
@@ -206,7 +247,9 @@ _LG, _VIS, _TIM, _REP, _RIG = (
     "refval_reproducibility", "verification_rigor",
 )
 # (vector, tier, the dimensions that tier's Table 1 predicates read), stated by
-# hand: one row for each tier and for each branch of a tier.
+# hand from revision 01's Table 1 (section 3.2): one row for each tier and for
+# each branch of a tier. Revision 01 has no record route, so the last two rows,
+# which revision 00 lifted to L4 and L5, stay at L2 and L3.
 TIER_READ_CASES = [
     ((0, 0, 0, 0, 0), "L0", []),
     ((1, 1, 0, 0, 0), "L1a", [_LG, _VIS]),
@@ -215,8 +258,9 @@ TIER_READ_CASES = [
     ((2, 2, 0, 0, 2), "L2", [_LG, _VIS, _RIG]),
     ((2, 4, 3, 0, 0), "L3", [_LG, _VIS, _TIM]),
     ((2, 4, 3, 2, 0), "L4", [_LG, _VIS, _TIM, _REP]),
-    ((2, 3, 3, 3, 0), "L4", [_LG, _VIS, _TIM, _REP]),
-    ((2, 3, 3, 3, 4), "L5", [_LG, _VIS, _TIM, _REP, _RIG]),
+    ((2, 4, 3, 2, 4), "L5", [_LG, _VIS, _TIM, _REP, _RIG]),
+    ((2, 3, 3, 3, 4), "L2", [_LG, _VIS]),
+    ((2, 4, 3, 3, 0), "L3", [_LG, _VIS, _TIM]),
 ]
 
 
@@ -239,6 +283,83 @@ def test_tier_dimensions_name_what_each_tier_reads(tmp_path, keypair, jwk_path, 
     assert comp["derived_tier_name"] == tier_name
     assert comp["tier_dimensions"] == reads
     assert comp["verification_basis"] == "self_asserted"
+
+
+# (vector, whether the component names a runtime_record_root, the Table 2
+# tier, the dimensions its predicates read), stated by hand from Table 2
+# (section 3.2). Tier 1 is for a record-chain component whose root is logged,
+# so the same vector without a root reads 0.
+REPLAY_TIER_CASES = [
+    ((0, 3, 3, 3, 1), True, 0, []),
+    ((1, 1, 0, 0, 0), True, 1, [_LG, _VIS]),
+    ((1, 1, 0, 0, 0), False, 0, []),
+    ((1, 3, 3, 3, 1), True, 1, [_LG, _VIS]),
+    ((2, 3, 3, 2, 1), True, 1, [_LG, _VIS]),
+    ((2, 2, 3, 3, 4), True, 1, [_LG, _VIS]),
+    ((2, 3, 3, 3, 1), True, 2, [_LG, _VIS, _TIM, _REP]),
+    ((2, 4, 2, 3, 3), True, 2, [_LG, _VIS, _TIM, _REP]),
+    ((2, 3, 3, 3, 4), True, 3, [_LG, _VIS, _TIM, _REP, _RIG]),
+]
+
+
+@pytest.mark.parametrize(
+    "vector,names_root,tier,reads", REPLAY_TIER_CASES,
+    ids=[f"rr{tier}-{''.join(map(str, v))}-{'root' if r else 'noroot'}" for v, r, tier, _ in REPLAY_TIER_CASES],
+)
+def test_record_replay_tier_follows_table_2(tmp_path, keypair, jwk_path, vector, names_root, tier, reads):
+    """Table 2 (section 3.2), tiers 0 to 3, and the dimensions each one reads.
+    ``verification_basis`` is the weakest basis across the dimensions of both
+    tiers, so a declaration alone never reads as verified."""
+    key, _ = keypair
+    doc = _base_doc()
+    comp_in = doc["components"][0]
+    comp_in["transparency_vector"] = dict(zip((_LG, _VIS, _TIM, _REP, _RIG), vector))
+    if vector[2] == 2:
+        comp_in["transparency_vector"]["max_embargo_seconds"] = 7776000
+    if names_root:
+        comp_in["reference_measurements"] = [
+            _digest_entry(b"\x11" * 32, COSE, measurement_source="runtime_record_root"),
+        ]
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    comp = result["components"][0]
+    assert code == 0, result["reasons"]
+    assert comp["record_replay_tier"] == tier
+    assert comp["record_replay_tier_dimensions"] == reads
+    assert comp["verification_basis"] == "self_asserted"
+
+
+def test_basis_covers_the_dimensions_of_both_tiers(tmp_path, keypair, jwk_path):
+    """Section 3.3: the weakest basis is taken across every dimension that the
+    tier AND the record-replay tier read. For (2, 3, 3, 3, 1), L2 reads two
+    dimensions and record-replay tier 2 reads four."""
+    key, _ = keypair
+    doc = _base_doc()
+    doc["components"][0]["transparency_vector"] = dict(zip((_LG, _VIS, _TIM, _REP, _RIG), (2, 3, 3, 3, 1)))
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    comp = result["components"][0]
+    assert code == 0
+    assert comp["tier_dimensions"] == [_LG, _VIS]
+    assert comp["record_replay_tier_dimensions"] == [_LG, _VIS, _TIM, _REP]
+    assert comp["basis_dimensions"] == [_LG, _VIS, _TIM, _REP]
+
+
+def test_stated_record_replay_tier_that_disagrees_is_reported(tmp_path, keypair, jwk_path):
+    """A stated record_replay_tier is a claim; the tool derives its own and
+    never takes the claim's word (section 3.3)."""
+    key, _ = keypair
+    doc = _base_doc()
+    doc["components"][0]["record_replay_tier"] = 2  # (1, 1, 0, 0, 0) with no root is tier 0
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    comp = result["components"][0]
+    assert code == 1
+    assert (comp["record_replay_tier"], comp["stated_record_replay_tier"]) == (0, 2)
+    assert any("stated record_replay_tier 2 disagrees" in r for r in result["reasons"])
 
 
 # ---------------------------------------------------------------------------
@@ -301,28 +422,30 @@ def test_issued_at_in_the_future_beyond_skew_fails(tmp_path, keypair, jwk_path):
 # 6-8. Anti-rollback (check 6)
 # ---------------------------------------------------------------------------
 
-def test_rollback_ok_passes(tmp_path, keypair, jwk_path):
+@pytest.mark.parametrize("form", [COSE, TEXT_HEX])
+def test_rollback_ok_passes(tmp_path, keypair, jwk_path, form):
     """Control: a correctly-superseding endorsement passes, proving the
     rollback mechanism accepts a genuinely valid chain, not just rejects bad
-    ones."""
+    ones, with supersedes in either digest form."""
     key, _ = keypair
     _, prev_jws = _write_endorsement(tmp_path, "previous", _base_doc(sequence_number=1), key, KID)
-    previous_digest = hashlib.sha256(prev_jws.read_bytes()).hexdigest()
-    current = _base_doc(sequence_number=2, supersedes=[{"alg": "sha-256", "val": previous_digest}])
+    previous_digest = hashlib.sha256(prev_jws.read_bytes()).digest()
+    current = _base_doc(sequence_number=2, supersedes=[_digest_entry(previous_digest, form)])
     cur_json, cur_jws = _write_endorsement(tmp_path, "current", current, key, KID)
 
     result, code = _appraise(
         str(cur_json), str(cur_jws), "--jwk", str(jwk_path), "--previous", str(prev_jws), "--now", NOW,
     )
-    assert code == 0
+    assert code == 0, result["reasons"]
     assert result["rollback"] == "ok"
+    assert [entry["digest_form"] for entry in result["supersedes"]] == [form]
 
 
 def test_rollback_sequence_not_greater_fails(tmp_path, keypair, jwk_path):
     key, _ = keypair
     _, prev_jws = _write_endorsement(tmp_path, "previous", _base_doc(sequence_number=1), key, KID)
-    previous_digest = hashlib.sha256(prev_jws.read_bytes()).hexdigest()
-    current = _base_doc(sequence_number=1, supersedes=[{"alg": "sha-256", "val": previous_digest}])
+    previous_digest = hashlib.sha256(prev_jws.read_bytes()).digest()
+    current = _base_doc(sequence_number=1, supersedes=[_digest_entry(previous_digest, COSE)])
     cur_json, cur_jws = _write_endorsement(tmp_path, "current", current, key, KID)
 
     result, code = _appraise(
@@ -431,10 +554,11 @@ def test_missing_required_field_fails(tmp_path, keypair, jwk_path):
 # 14-15. Replay over a small synthetic chain (check 10)
 # ---------------------------------------------------------------------------
 
-def _build_chain_doc(tmp_path: Path, key: Ed25519PrivateKey) -> tuple[list[str], Path, Path]:
+def _build_chain_doc(tmp_path: Path, key: Ed25519PrivateKey, form: str = COSE) -> tuple[list[str], Path, Path]:
     """Five rows; row index 2 is "redacted" — its chain entry carries only
     leaf_sha256, the leaf hash of the original (unpublished) row. Expected
-    roots are cross-checked against grasp.merkle, not this tool's own code."""
+    roots are cross-checked against grasp.merkle, not this tool's own code.
+    The two roots are written in the digest form ``form``."""
     from grasp.merkle import leaf_hash, node_hash
 
     plain_rows = [
@@ -451,38 +575,110 @@ def _build_chain_doc(tmp_path: Path, key: Ed25519PrivateKey) -> tuple[list[str],
     leaves = [leaf_hash(r.encode("utf-8")) for r in plain_rows[:2]]
     leaves.append(bytes.fromhex(redacted_leaf_hex))
     leaves += [leaf_hash(r.encode("utf-8")) for r in plain_rows[3:5]]
-    root_at_3 = node_hash(node_hash(leaves[0], leaves[1]), leaves[2]).hex()
+    root_at_3 = node_hash(node_hash(leaves[0], leaves[1]), leaves[2])
     root_at_5 = node_hash(
         node_hash(node_hash(leaves[0], leaves[1]), node_hash(leaves[2], leaves[3])), leaves[4]
-    ).hex()
+    )
 
     doc = _base_doc()
     doc["components"][0]["reference_measurements"] = [
-        {"alg": "sha-256", "val": root_at_3, "measurement_source": "runtime_record_root"},
-        {"alg": "sha-256", "val": root_at_5, "measurement_source": "runtime_record_root"},
+        _digest_entry(root_at_3, form, measurement_source="runtime_record_root"),
+        _digest_entry(root_at_5, form, measurement_source="runtime_record_root"),
     ]
     json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
     return published_rows, json_path, jws_path
 
 
-def test_chain_replay_matches_with_redacted_row(tmp_path, keypair, jwk_path):
+@pytest.mark.parametrize("form", [COSE, TEXT_HEX])
+def test_chain_replay_matches_with_redacted_row(tmp_path, keypair, jwk_path, form):
+    """Both digest forms re-derive, and the appraisal names the form it read
+    (revision 01's, section 4.3.1, or the one of sequence 4)."""
     key, _ = keypair
-    published_rows, json_path, jws_path = _build_chain_doc(tmp_path, key)
+    published_rows, json_path, jws_path = _build_chain_doc(tmp_path, key, form)
     chain_path = _write_chain(tmp_path, "chain.jsonl", published_rows)
 
     result, code = _appraise(
         str(json_path), str(jws_path), "--jwk", str(jwk_path),
         "--chain", str(chain_path), "--prefixes", "3,5", "--now", NOW,
     )
-    assert code == 0
+    assert code == 0, result["reasons"]
     assert result["verdict"] == "pass"
     comp = result["components"][0]
     assert {root["status"] for root in comp["runtime_record_roots"]} == {"matched"}
+    assert {root["digest_form"] for root in comp["runtime_record_roots"]} == {form}
+    assert result["forms_read"]["digest_entries"] == [form]
     # The roots re-derive, but this endorsement declares refval_reproducibility 0
     # (rvp_asserted), not deterministic_replay, so the replay verifies no
     # declared dimension and no basis rises.
-    assert comp["dimension_basis"]["refval_reproducibility"] == "self_asserted"
+    assert comp["verification_basis_by_dimension"]["refval_reproducibility"] == "self_asserted"
     assert comp["verification_basis"] == "self_asserted"
+
+
+def test_mismatched_base64url_root_fails(tmp_path, keypair, jwk_path):
+    """A well-formed revision 01 root that is not the chain's root, by one
+    bit, is unmatched, and the appraisal fails."""
+    key, _ = keypair
+    published_rows, json_path, _ = _build_chain_doc(tmp_path, key, COSE)
+    doc = json.loads(json_path.read_text(encoding="utf-8"))
+    ref = doc["components"][0]["reference_measurements"][1]
+    flipped = bytearray(_b64url_decode(ref["val"]))
+    flipped[-1] ^= 0x01
+    ref["val"] = _b64url(bytes(flipped))
+    json_path, jws_path = _write_endorsement(tmp_path, "mismatch", doc, key, KID)
+    chain_path = _write_chain(tmp_path, "chain.jsonl", published_rows)
+
+    result, code = _appraise(
+        str(json_path), str(jws_path), "--jwk", str(jwk_path),
+        "--chain", str(chain_path), "--prefixes", "3,5", "--now", NOW,
+    )
+    comp = result["components"][0]
+    assert code == 1
+    assert [root["status"] for root in comp["runtime_record_roots"]] == ["matched", "unmatched"]
+    assert any(ref["val"] in r and "did not re-derive" in r for r in result["reasons"])
+
+
+@pytest.mark.parametrize("entry,problem", [
+    ({"alg": -16, "val": _b64url(b"\x22" * 32) + "="}, "is not unpadded base64url"),
+    ({"alg": -16, "val": (b"\x22" * 32).hex()}, "decodes to 48 bytes"),
+    ({"alg": "sha-256", "val": _b64url(b"\x22" * 32)}, "is not hexadecimal"),
+], ids=["padded", "hex-under-cose-alg", "base64url-under-text-alg"])
+def test_malformed_digest_entries_fail(tmp_path, keypair, jwk_path, entry, problem):
+    """Section 4.3.1: val MUST be unpadded base64url beside a COSE integer.
+    A digest that cannot be read is a finding, not a silent mismatch."""
+    key, _ = keypair
+    doc = _base_doc()
+    doc["components"][0]["reference_measurements"] = [{**entry, "measurement_source": "runtime_record_root"}]
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 1
+    assert [root["status"] for root in result["components"][0]["runtime_record_roots"]] == ["malformed"]
+    assert any(problem in r for r in result["reasons"])
+
+
+def test_another_hash_algorithm_is_reported_not_guessed(tmp_path, keypair, jwk_path):
+    """SHA-512 (-44, section 4.3.1) is well formed but not what the chain's
+    RFC 6962 roots use. The root is not compared, the note says so, and the
+    replay does not count."""
+    key, _ = keypair
+    published_rows, json_path, _ = _build_chain_doc(tmp_path, key, COSE)
+    doc = json.loads(json_path.read_text(encoding="utf-8"))
+    doc["components"][0]["transparency_vector"]["refval_reproducibility"] = 3
+    doc["components"][0]["reference_measurements"].append(
+        {"alg": -44, "val": _b64url(b"\x33" * 64), "measurement_source": "runtime_record_root"},
+    )
+    json_path, jws_path = _write_endorsement(tmp_path, "sha512", doc, key, KID)
+    chain_path = _write_chain(tmp_path, "chain.jsonl", published_rows)
+
+    result, code = _appraise(
+        str(json_path), str(jws_path), "--jwk", str(jwk_path),
+        "--chain", str(chain_path), "--prefixes", "3,5", "--now", NOW,
+    )
+    comp = result["components"][0]
+    assert code == 0, result["reasons"]
+    assert [root["status"] for root in comp["runtime_record_roots"]] == ["matched", "matched", "unsupported_algorithm"]
+    assert comp["verification_basis_by_dimension"]["refval_reproducibility"] == "self_asserted"
+    assert any("SHA-512" in note and "did not compare" in note for note in result["notes"])
 
 
 def test_tampered_chain_does_not_match(tmp_path, keypair, jwk_path):
@@ -500,9 +696,95 @@ def test_tampered_chain_does_not_match(tmp_path, keypair, jwk_path):
     assert result["verdict"] == "fail"
     comp = result["components"][0]
     assert comp["verification_basis"] == "not_appraised"
-    assert set(comp["dimension_basis"].values()) == {"not_appraised"}
+    assert set(comp["verification_basis_by_dimension"].values()) == {"not_appraised"}
     assert {root["status"] for root in comp["runtime_record_roots"]} == {"unmatched"}
     assert any("did not re-derive" in r for r in result["reasons"])
+
+
+# ---------------------------------------------------------------------------
+# Revision 01: the redaction flag, the role spelling, the node count
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("declared", [True, False, None], ids=["true", "false", "absent"])
+def test_record_bundle_redacted_is_passed_through(tmp_path, keypair, jwk_path, declared):
+    """Section 3.1.1: a Verifier MUST propagate record_bundle_redacted. The
+    tool passes the declared value through, and prints null when none is
+    declared."""
+    key, _ = keypair
+    doc = _base_doc()
+    if declared is not None:
+        doc["components"][0]["transparency_vector"]["record_bundle_redacted"] = declared
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 0
+    assert result["components"][0]["record_bundle_redacted"] is declared
+
+
+def test_record_bundle_redacted_that_is_not_a_boolean_fails(tmp_path, keypair, jwk_path):
+    key, _ = keypair
+    doc = _base_doc()
+    doc["components"][0]["transparency_vector"]["record_bundle_redacted"] = "yes"
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 1
+    assert any("record_bundle_redacted" in r and "not a boolean" in r for r in result["reasons"])
+
+
+@pytest.mark.parametrize("role,form", [
+    ("application_logic", "underscore"),
+    ("application-logic", "hyphen"),
+    ("urn:example:role:private", "other"),
+], ids=["underscore", "hyphen", "other"])
+def test_both_role_spellings_are_read_and_named(tmp_path, keypair, jwk_path, role, form):
+    """Section 4.2.2 spells roles with underscores; sequence 4 used hyphens.
+    Both pass, the appraisal names the spelling read, and the hyphen form
+    carries a note that section 5.2 asks a Verifier to reject it."""
+    key, _ = keypair
+    doc = _base_doc()
+    doc["components"][0]["component_role"] = role
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 0
+    assert result["components"][0]["component_role_form"] == form
+    assert result["forms_read"]["component_roles"] == [form]
+    hyphen_note = any("hyphens" in note and "section 5.2" in note for note in result["notes"])
+    assert hyphen_note is (form == "hyphen")
+
+
+def _second_component(**overrides) -> dict:
+    comp = copy.deepcopy(_base_doc()["components"][0])
+    comp["component_identifier"] = "urn:test:component:b"
+    comp.update(overrides)
+    return comp
+
+
+@pytest.mark.parametrize("declared,extra,status", [
+    (None, [], "not_required"),
+    (None, [_second_component()], "absent"),
+    (2, [_second_component()], "agrees"),
+    (3, [_second_component()], "disagrees"),
+    (1, [_second_component(component_role="untrusted_host")], "agrees"),
+], ids=["one-node", "absent", "agrees", "disagrees", "untrusted-host-left-out"])
+def test_total_tcb_node_count_is_said_plainly(tmp_path, keypair, jwk_path, declared, extra, status):
+    """Section 5.1 item 3: with more than one TCB node the count is required,
+    and untrusted_host is not a TCB node. The tool reports, and never fails,
+    because it attests no node and prints no all_tcb_nodes_attested."""
+    key, _ = keypair
+    doc = _base_doc()
+    doc["components"] += extra
+    if declared is not None:
+        doc["total_tcb_node_count"] = declared
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 0
+    assert result["total_tcb_node_count"]["status"] == status
+    said = any(note.startswith("total_tcb_node_count") for note in result["notes"])
+    assert said is (status in ("absent", "disagrees"))
+    assert "all_tcb_nodes_attested" not in json.dumps({k: v for k, v in result.items() if k != "notes"})
 
 
 # ---------------------------------------------------------------------------
@@ -524,11 +806,20 @@ def test_nonexistent_endorsement_file_exits_2(tmp_path, jwk_path):
 # The cases ``baseline`` to ``invalid_rigor`` follow, by name, the nine cases
 # of Todd Kirton's reproduction (IETF RATS list, 9 December 2026). It showed
 # that the first release printed ``mechanically_verified`` beside an L5 that
-# was derived from a declared rigor. The expected results are stated by hand in
-# the vectors' generate.py; they are not copied from this tool's output.
+# was derived from a declared rigor. Under revision 01's two tables the same
+# vectors derive L2, and the declared rigor of 4 lifts the record-replay tier
+# from 2 to 3 instead. The expected results are stated by hand in the vectors'
+# generate.py; they are not copied from this tool's output.
 
 VECTORS = ROOT / "docs" / "tmif" / "vectors"
 EXPECTED = json.loads((VECTORS / "expected.json").read_text(encoding="utf-8"))
+# The component fields each case's expected result states, beside exit,
+# verdict and root_status.
+_CASE_FIELDS = (
+    "derived_tier", "derived_tier_name", "tier_dimensions",
+    "record_replay_tier", "record_replay_tier_dimensions", "record_bundle_redacted",
+    "verification_basis_by_dimension", "verification_basis",
+)
 
 
 def _run_case(case: dict) -> tuple[dict, int]:
@@ -544,29 +835,26 @@ def _run_case(case: dict) -> tuple[dict, int]:
 @pytest.mark.parametrize("case", EXPECTED["cases"], ids=[c["case"] for c in EXPECTED["cases"]])
 def test_vector_case(case):
     result, code = _run_case(case)
-    expect = case["expect"]
     comp = result["components"][0]
-    assert code == expect["exit"]
-    assert result["verdict"] == expect["verdict"]
-    assert comp["derived_tier"] == expect["derived_tier"]
-    assert comp["derived_tier_name"] == expect["derived_tier_name"]
-    assert comp["tier_dimensions"] == expect["tier_dimensions"]
-    assert comp["dimension_basis"] == expect["dimension_basis"]
-    assert comp["verification_basis"] == expect["verification_basis"]
-    assert [root["status"] for root in comp["runtime_record_roots"]] == expect["root_status"]
+    got = {field: comp[field] for field in _CASE_FIELDS}
+    got.update(exit=code, verdict=result["verdict"], root_status=[r["status"] for r in comp["runtime_record_roots"]])
+    assert got == case["expect"]
+    assert result["forms_read"] == {"digest_entries": [COSE], "component_roles": ["underscore"]}
     assert result["rollback"] == "skipped"
 
 
 def test_declared_rigor_never_reads_as_verified():
     """The finding itself, as a forward anchor: raising only the declared
-    verification_rigor lifts the derived tier and must lift no basis."""
+    verification_rigor lifts the record-replay tier from 2 to 3 (Table 2,
+    section 3.2) and must lift no basis."""
     by_name = {c["case"]: c for c in EXPECTED["cases"]}
     low, _ = _run_case(by_name["baseline"])
     high, _ = _run_case(by_name["rigor_4"])
     low_comp, high_comp = low["components"][0], high["components"][0]
-    assert (low_comp["derived_tier_name"], high_comp["derived_tier_name"]) == ("L4", "L5")
-    assert high_comp["dimension_basis"] == low_comp["dimension_basis"]
-    assert high_comp["dimension_basis"]["verification_rigor"] == "self_asserted"
+    assert (low_comp["derived_tier_name"], high_comp["derived_tier_name"]) == ("L2", "L2")
+    assert (low_comp["record_replay_tier"], high_comp["record_replay_tier"]) == (2, 3)
+    assert high_comp["verification_basis_by_dimension"] == low_comp["verification_basis_by_dimension"]
+    assert high_comp["verification_basis_by_dimension"]["verification_rigor"] == "self_asserted"
     assert high_comp["verification_basis"] == "self_asserted"
     assert "formal_proofs" in high["not_checked"]
 
@@ -631,7 +919,7 @@ def test_a_leaf_sha256_that_is_not_hex_is_hashed_as_an_ordinary_row(tmp_path, ke
     chain_path = _write_chain(tmp_path, "chain.jsonl", rows)
     doc = _base_doc()
     doc["components"][0]["reference_measurements"] = [
-        {"alg": "sha-256", "val": _independent_root(chain_path, 3), "measurement_source": "runtime_record_root"},
+        _digest_entry(bytes.fromhex(_independent_root(chain_path, 3)), COSE, measurement_source="runtime_record_root"),
     ]
     json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
 
@@ -666,10 +954,11 @@ def test_vector_files_match_their_digests_and_generator():
 #     vector
 # ---------------------------------------------------------------------------
 #
-# The one test here that imports the tool. ``tier_dimensions`` mirrors the
-# predicates of ``derive_tier`` by hand, and a mirror kept by hand drifts. The
-# sweep ties the two together over all 1,200 range-valid vectors (an AGORA
-# review of GRASP#44 asked for it).
+# The tests here import the tool. ``tier_dimensions`` mirrors the predicates of
+# ``derive_tier`` by hand, and ``record_replay_tier_dimensions`` mirrors
+# ``derive_record_replay_tier``; a mirror kept by hand drifts. The sweep ties
+# each pair together over all 1,200 range-valid vectors (an AGORA review of
+# GRASP#44 asked for it).
 
 def _load_tool():
     loader = SourceFileLoader("grasp_tmif_evaluate", str(TOOL))
@@ -678,15 +967,20 @@ def _load_tool():
     return module
 
 
-def _mirror_faults(tool, vector: dict) -> list[tuple]:
+def _all_vectors(tool) -> list[dict]:
+    ranges = [range(top + 1) for top in tool.VECTOR_MAX.values()]
+    return [dict(zip(tool.VECTOR_MAX, values)) for values in itertools.product(*ranges)]
+
+
+def _mirror_faults(tool, vector: dict, derive, reads_of) -> list[tuple]:
     """A dimension that the tier reads must matter: with its value at 0 the
     tier is lower. A dimension that the tier does not read must not matter:
     no value of it gives a lower tier."""
-    tier = tool.derive_tier(vector)
-    reads = tool.tier_dimensions(vector, tier)
-    at_zero = {dim: tool.derive_tier({**vector, dim: 0}) for dim in tool.VECTOR_MAX}
+    tier = derive(vector)
+    reads = reads_of(vector, tier)
+    at_zero = {dim: derive({**vector, dim: 0}) for dim in tool.VECTOR_MAX}
     lowest = {
-        dim: min(tool.derive_tier({**vector, dim: value}) for value in range(top + 1))
+        dim: min(derive({**vector, dim: value}) for value in range(top + 1))
         for dim, top in tool.VECTOR_MAX.items()
     }
     read_but_idle = [dim for dim in reads if at_zero[dim] >= tier]
@@ -698,8 +992,38 @@ def _mirror_faults(tool, vector: dict) -> list[tuple]:
 
 def test_tier_dimensions_agree_with_the_tier_function_on_every_vector():
     tool = _load_tool()
-    ranges = [range(top + 1) for top in tool.VECTOR_MAX.values()]
-    vectors = [dict(zip(tool.VECTOR_MAX, values)) for values in itertools.product(*ranges)]
-    faults = list(itertools.chain.from_iterable(_mirror_faults(tool, vector) for vector in vectors))
+    vectors = _all_vectors(tool)
+    faults = list(itertools.chain.from_iterable(
+        _mirror_faults(tool, vector, tool.derive_tier, tool.tier_dimensions) for vector in vectors
+    ))
     assert len(vectors) == 1200
     assert faults == []
+
+
+@pytest.mark.parametrize("names_root", [True, False], ids=["root", "no-root"])
+def test_record_replay_tier_dimensions_agree_with_table_2_on_every_vector(names_root):
+    tool = _load_tool()
+    faults = list(itertools.chain.from_iterable(
+        _mirror_faults(
+            tool, vector,
+            lambda v: tool.derive_record_replay_tier(v, names_root),
+            lambda _v, tier: tool.record_replay_tier_dimensions(tier),
+        )
+        for vector in _all_vectors(tool)
+    ))
+    assert faults == []
+
+
+def test_tables_match_the_counts_stated_in_section_3_2():
+    """An anchor outside this code: the note under Table 2 (section 3.2)
+    states that over the 1,200-point vector space Build-Layer L4 holds at 4
+    points and Record-Layer deterministic replay at 16, and that the two are
+    disjoint. Revision 00's record route is gone, so deterministic replay
+    alone never reaches L4."""
+    tool = _load_tool()
+    vectors = _all_vectors(tool)
+    l4 = [v for v in vectors if tool.derive_tier(v) == 5]
+    replay = [v for v in vectors if tool.derive_record_replay_tier(v, True) == 2]
+    assert (len(l4), len(replay)) == (4, 16)
+    assert not [v for v in l4 if v in replay]
+    assert all(tool.derive_tier(v) <= 4 for v in vectors if v["refval_reproducibility"] == 3)
