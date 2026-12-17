@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the plain fields the tool reads must have the types Figure 3 gives them
   (§4.3).
 
+- **`docs/tmif.md` says that a tier is per component.** The decision chain
+  derives L2 and record-replay tier 2, the engine and the verifier derive L0,
+  and no node is attested. The page names the open question of §5.1 item 3: a
+  full Verifier may have to treat data paths through all three components as L0.
+
 - **Sequence 5 of the TMIF Claimant is signed and replaces sequence 4.** It is
   written for revision 01 (issued 2026-12-17, valid until 2027-03-17) and
   passes the Evaluator with no switch. Sequence 4 is kept, byte for byte, in

@@ -248,9 +248,11 @@ URN. `forms_read` says which forms the document uses, in both modes.
 
 It also says plainly, in `notes`, when `total_tcb_node_count` is absent on a
 document with more than one TCB node, or disagrees with its own count
-(§5.1 item 3). It never fails on that, and it prints no
-`all_tcb_nodes_attested`, because it attests no node. It prints no other EAR
-field of §4.4 that it does not compute.
+(§5.1 item 3). It never fails on that. It attests no node, so it cannot say
+that all nodes are attested, and it prints no `all_tcb_nodes_attested`. What a
+full Verifier does with unattested nodes is stated under "A tier is per
+component" below. It prints no other EAR field of §4.4 that it does not
+compute.
 
 Nested submodules (§4.3, Figure 3) are appraised exactly like components, to
 eight levels below the top, and each result is reported under `submodules` in
@@ -325,6 +327,30 @@ record-replay tier 0. The Claimant states that its roots are anchored in
 Bitcoin with OpenTimestamps, and [`tmif/anchor/`](tmif/anchor/README.md) holds
 the proof and a checker for the 501-row root. That check is a separate step,
 and it is not part of this tool.
+
+### A tier is per component, and no node is attested
+
+The tiers above are per component. The decision chain derives L2 and
+record-replay tier 2. The engine and the verifier derive L0. The Evaluator
+derives no tier for the system as a whole.
+
+None of the three components is attested: this endorsement carries no Evidence
+and no attested channels, and it declares `total_tcb_node_count` 3. §5.1 item
+3 says that when any TCB node is unattested a Verifier MUST set
+`all_tcb_nodes_attested` to false, and that effective transparency for a data
+path through such a node drops to L0. So if that item applies to a
+software-only endorsement like this one, a full Verifier must treat data paths
+through all three components as L0, whatever tiers their vectors derive.
+
+Whether it applies is an open question with the draft's authors: [issue 5 on
+the draft's
+repository](https://github.com/AMathur20/draft-laurie-rats-tmif/issues/5). The
+item opens with the case where plaintext user data crosses several nodes, and
+its examples are a TEE host with an accelerator and a composite subsystem with
+nested components. The Evaluator does not decide the question. It lists node
+attestation under `not_checked`. Leaving the count out would not change the
+reading, because the same item treats an omitted count on a multi-node
+endorsement the same way.
 
 ### What sequence 5 changed
 
