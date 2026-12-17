@@ -181,6 +181,7 @@ NOT_CHECKED = (
     "audits",
     "formal_proofs",
     "tcb_node_attestation_and_channels",
+    "claims_governance_claims_and_extension_fields",
 )
 REQUIRED_TOP = (
     "tmif_version", "system_identifier", "system_version",
@@ -189,6 +190,12 @@ REQUIRED_TOP = (
 REQUIRED_COMPONENT = (
     "component_identifier", "component_version", "component_role", "transparency_vector",
 )
+# Figure 3 (section 4.3) fixes tmif_version to this literal for revision 01.
+FORMAT_VERSION = "0.3.0"
+# Plain fields this tool reads that Figure 3 types as tstr or uri-or-urn, and
+# uri-or-urn is tstr (section 4.2.2). Another JSON type fails; "" does not.
+TOP_TEXT_FIELDS = ("system_identifier", "system_version", "endorsement_id")
+COMPONENT_TEXT_FIELDS = ("component_identifier", "component_version")
 MAX_CLOCK_SKEW_SECONDS = 300
 FETCH_TIMEOUT_SECONDS = 15.0
 
@@ -468,6 +475,36 @@ def verify_signature(
         reasons.append("JWS payload does not byte-for-byte equal the endorsement JSON file")
     verified = sig_ok and payload_matches and not reasons
     return {"verified": verified, "kid": header_kid, "reasons": reasons}
+
+
+# ---------------------------------------------------------------------------
+# Check 3, continued: the format version and the plain field types (4.3)
+# ---------------------------------------------------------------------------
+
+def text_field_reasons(prefix: str, node: dict, fields: tuple[str, ...]) -> list[str]:
+    """A present field that Figure 3 (section 4.3) types as tstr or
+    uri-or-urn must be a JSON string. An empty string is a string."""
+    return [
+        f"{prefix}{field} {node[field]!r} is not a string (section 4.3, Figure 3)"
+        for field in fields if field in node and not isinstance(node[field], str)
+    ]
+
+
+def check_top_fields(endorsement: dict) -> list[str]:
+    """tmif_version is the literal of Figure 3 (section 4.3); the plain text
+    fields are strings; a present sequence_number is an unsigned integer.
+    A missing required field is reported once, as missing."""
+    reasons = text_field_reasons("", endorsement, TOP_TEXT_FIELDS)
+    version = endorsement.get("tmif_version")
+    if "tmif_version" in endorsement and not (isinstance(version, str) and version == FORMAT_VERSION):
+        reasons.append(
+            f"tmif_version {version!r} is not {FORMAT_VERSION!r}, the value Figure 3 of section 4.3 fixes; "
+            "a document that declares another format version is not a revision 01 endorsement"
+        )
+    sequence = endorsement.get("sequence_number")
+    if "sequence_number" in endorsement and not (_plain_int(sequence) and sequence >= 0):
+        reasons.append(f"sequence_number {sequence!r} is not an unsigned integer (section 4.3, Figure 3)")
+    return reasons
 
 
 # ---------------------------------------------------------------------------
@@ -758,6 +795,7 @@ def check_component(
     missing = [f for f in REQUIRED_COMPONENT if f not in component]
     if missing:
         reasons.append(f"{label}: missing required field(s) {', '.join(missing)}")
+    reasons += text_field_reasons(f"{label}: ", component, COMPONENT_TEXT_FIELDS)
     if "component_role" in component:  # a missing role is already a missing required field
         reasons += role_reasons(label, component["component_role"], accept_revision_00_forms)
 
@@ -1086,6 +1124,7 @@ def appraise(
     missing = [f for f in REQUIRED_TOP if f not in endorsement]
     if missing:
         reasons.append("endorsement is missing required field(s): " + ", ".join(missing))
+    reasons += check_top_fields(endorsement)
 
     fresh = check_freshness(endorsement, now)
     reasons += [f"freshness: {r}" for r in fresh["reasons"]]

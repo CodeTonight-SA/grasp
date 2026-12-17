@@ -854,6 +854,48 @@ def test_a_reference_measurements_value_that_is_not_a_list_is_one_reason(tmp_pat
     assert result["reasons"] == [f"{SUB}: reference_measurements is present but is not a list (section 4.3, Figure 3)"]
 
 
+PLAIN_FIELD_CASES = [
+    ("top", "tmif_version", "9.9.9", "tmif_version '9.9.9' is not '0.3.0'"),
+    ("top", "system_identifier", 5, "system_identifier 5 is not a string"),
+    ("top", "system_version", [1], "system_version [1] is not a string"),
+    ("top", "endorsement_id", 5, "endorsement_id 5 is not a string"),
+    ("top", "sequence_number", "5", "sequence_number '5' is not an unsigned integer"),
+    ("component", "component_identifier", 5, "component_identifier 5 is not a string"),
+    ("component", "component_identifier", {"a": 1}, "component_identifier {'a': 1} is not a string"),
+    ("component", "component_version", 5, "component_version 5 is not a string"),
+]
+
+
+@pytest.mark.parametrize(
+    "where,field,value,expected", PLAIN_FIELD_CASES,
+    ids=[f"{field}-{json.dumps(value)}" for _, field, value, _ in PLAIN_FIELD_CASES],
+)
+def test_format_version_and_plain_field_types_follow_figure_3(tmp_path, keypair, jwk_path, where, field, value, expected):
+    """Figure 3 (section 4.3) fixes tmif_version to "0.3.0", types the plain
+    identifier and version fields as text and sequence_number as uint. Each
+    wrong value is one reason that names the field."""
+    key, _ = keypair
+    doc = _base_doc(endorsement_id="urn:test:endorsement:1")
+    (doc if where == "top" else doc["components"][0])[field] = value
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 1
+    assert len(result["reasons"]) == 1 and expected in result["reasons"][0], result["reasons"]
+
+
+def test_empty_strings_in_plain_fields_pass(tmp_path, keypair, jwk_path):
+    """Figure 3 types these fields as text and sets no minimum length."""
+    key, _ = keypair
+    doc = _base_doc(system_version="", endorsement_id="")
+    doc["components"][0]["component_version"] = ""
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 0, result["reasons"]
+    assert "claims_governance_claims_and_extension_fields" in result["not_checked"]
+
+
 def _second_component(**overrides) -> dict:
     comp = copy.deepcopy(_base_doc()["components"][0])
     comp["component_identifier"] = "urn:test:component:b"
