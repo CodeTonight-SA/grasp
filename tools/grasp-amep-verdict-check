@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2026 CodeTonight (Pty) Ltd
-"""grasp-amep-verdict-check — check the signature and the bindings of an AMEP verdict.
+"""grasp-amep-verdict-check -- check the signature and the bindings of an AMEP verdict.
 
 An AMEP verdict is a DSSE envelope around an in-toto statement. The statement
 names a packet of evidence, a key set and an outcome. This tool reads the four
@@ -109,8 +109,8 @@ def _emit(value) -> str:
 
 
 def jcs(value) -> bytes:
-    """The RFC 8785 form of a JSON value made of objects, arrays, strings,
-    booleans, null and integers up to 2**53 - 1 in size. Any other number
+    """A JSON value in RFC 8785 form, for values made of objects, arrays,
+    strings, booleans, null and integers up to 2**53 - 1 in size. Any other number
     raises NoJcsRule, because its RFC 8785 form needs the full number rule,
     which this tool does not carry."""
     try:

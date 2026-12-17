@@ -313,7 +313,7 @@ def test_a_signature_that_is_neither_base64_nor_hex_fails(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# The RFC 8785 report and the pre-authentication encoding
+# Reporting RFC 8785 form, and the pre-authentication encoding
 # ---------------------------------------------------------------------------
 
 def test_a_payload_not_in_rfc_8785_form_is_reported_and_does_not_fail(tmp_path):
