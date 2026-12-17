@@ -803,31 +803,55 @@ def test_record_bundle_redacted_that_is_not_a_boolean_fails(tmp_path, keypair, j
     assert any("record_bundle_redacted" in r and "not a boolean" in r for r in result["reasons"])
 
 
-@pytest.mark.parametrize("role,form,switch,exit_code", [
-    ("application_logic", "underscore", [], 0),
-    ("application-logic", "hyphen", [], 1),
-    ("application-logic", "hyphen", [ACCEPT], 0),
-    ("Application_Logic", "other_spelling", [], 1),
-    ("APPLICATION-LOGIC", "other_spelling", [ACCEPT], 1),
-    ("urn:example:role:private", "other", [], 0),
-], ids=["underscore", "hyphen-by-default", "hyphen-switched", "casing", "casing-switched", "other"])
-def test_role_spellings_follow_section_5_2(tmp_path, keypair, jwk_path, role, form, switch, exit_code):
-    """Section 4.2.2 spells roles with underscores, and section 5.2 says a
-    Verifier MUST reject any other casing or spelling of a defined role. The
-    switch reads revision 00's hyphen spelling, and no other. The appraisal
-    names the spelling read in every case."""
+ROLE_CASES = [
+    ("application_logic", "underscore", [], None),
+    ("application-logic", "hyphen", [], "section 5.2"),
+    ("application-logic", "hyphen", [ACCEPT], None),
+    ("Application_Logic", "other_spelling", [], "section 5.2"),
+    ("APPLICATION-LOGIC", "other_spelling", [ACCEPT], "section 5.2"),
+    ("applicationlogic", "other_spelling", [], "section 5.2"),
+    ("applicationLogic", "other_spelling", [ACCEPT], "section 5.2"),
+    ("application logic", "other_spelling", [], "section 5.2"),
+    ("urn:example:role:private", "private_uri", [], None),
+    ("helper", "unrecognised", [], "section 5.2"),
+    (4, "not_a_string", [], "section 4.2.2"),
+    (None, "not_a_string", [], "section 4.2.2"),
+]
+
+
+@pytest.mark.parametrize(
+    "role,form,switch,cites", ROLE_CASES,
+    ids=[f"{json.dumps(role)}{'-switched' if switch else ''}" for role, _, switch, _ in ROLE_CASES],
+)
+def test_role_spellings_follow_section_5_2(tmp_path, keypair, jwk_path, role, form, switch, cites):
+    """In JSON a role is a string (section 4.2.2): one of the six defined
+    roles, or a private role written as a URI or URN (section 5.2). Another
+    casing or spelling of a defined role fails (section 5.2); the switch
+    reads revision 00's hyphen spelling, and no other. The appraisal names
+    the form read in every case."""
     key, _ = keypair
     doc = _base_doc()
     doc["components"][0]["component_role"] = role
     json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
 
     result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW, *switch)
-    assert code == exit_code, result["reasons"]
+    assert code == (1 if cites else 0), result["reasons"]
     assert result["components"][0]["component_role_form"] == form
     assert result["forms_read"]["component_roles"] == [form]
-    rejected = any(repr(role) in r and "section 5.2" in r for r in result["reasons"])
-    assert rejected is (exit_code == 1)
+    rejected = any(repr(role) in r and str(cites) in r for r in result["reasons"])
+    assert rejected is bool(cites)
     assert result["revision_00_forms_accepted"] is (form == "hyphen" and bool(switch))
+    assert any("no role rule" in note for note in result["notes"]) is (form == "private_uri")
+
+
+def test_a_reference_measurements_value_that_is_not_a_list_is_one_reason(tmp_path, keypair, jwk_path):
+    """A string there is one reason, not one for each of its characters."""
+    key, _ = keypair
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _nested_doc(reference_measurements="abc"), key, KID)
+
+    result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert code == 1
+    assert result["reasons"] == [f"{SUB}: reference_measurements is present but is not a list (section 4.3, Figure 3)"]
 
 
 def _second_component(**overrides) -> dict:
@@ -984,6 +1008,49 @@ def test_nesting_at_the_depth_bound_is_appraised(tmp_path, keypair, jwk_path):
     result, code = _appraise(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
     assert code == 0, result["reasons"]
     assert result["total_tcb_node_count"]["counted"] == 9
+
+
+# ---------------------------------------------------------------------------
+# No wrong shape crashes the tool
+# ---------------------------------------------------------------------------
+
+# Every field of the endorsement and of a component in section 4.3 (Figure 3),
+# and one wrong value of each JSON type.
+TOP_FIELDS = (
+    "tmif_version", "system_identifier", "system_version", "issued_at", "valid_until", "nonce",
+    "total_tcb_node_count", "components", "governance_claims", "endorsement_id", "supersedes",
+    "sequence_number", "inter_component_channels",
+)
+COMPONENT_FIELDS = (
+    "component_identifier", "component_version", "component_role", "reference_measurements",
+    "transparency_vector", "derived_tier", "claims", "supply_chain_receipts", "submodules",
+    "remote_endorsement_uri", "record_replay_tier",
+)
+WRONG_VALUES = (5, True, "abc", {"a": 1}, [1], None)
+SHAPE_CASES = [
+    (where, field, value)
+    for where, fields in (("top", TOP_FIELDS), ("component", COMPONENT_FIELDS))
+    for field in fields
+    for value in WRONG_VALUES
+]
+
+
+@pytest.mark.parametrize(
+    "where,field,value", SHAPE_CASES,
+    ids=[f"{where}-{field}-{json.dumps(value)}" for where, field, value in SHAPE_CASES],
+)
+def test_no_wrong_shape_crashes_the_tool(tmp_path, keypair, jwk_path, where, field, value):
+    """Whatever a field holds, the tool prints one JSON appraisal with a
+    verdict and exits 0 or 1. A crash would print no JSON at all."""
+    key, _ = keypair
+    doc = _base_doc()
+    target = doc if where == "top" else doc["components"][0]
+    target[field] = copy.deepcopy(value)
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", doc, key, KID)
+
+    proc = _run(str(json_path), str(jws_path), "--jwk", str(jwk_path), "--now", NOW)
+    assert proc.returncode in (0, 1), proc.stderr[-400:]
+    assert json.loads(proc.stdout)["verdict"] in ("pass", "fail")
 
 
 # ---------------------------------------------------------------------------

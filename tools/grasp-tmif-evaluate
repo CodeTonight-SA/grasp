@@ -148,8 +148,14 @@ ROLES = (
     "foundational_tcb", "isolation_guardrail", "application_logic",
     "opaque_data_payload", "untrusted_host", "federated_remote_service",
 )
-ROLE_UNDERSCORE, ROLE_HYPHEN, ROLE_OTHER = "underscore", "hyphen", "other"
+ROLE_UNDERSCORE, ROLE_HYPHEN = "underscore", "hyphen"
 ROLE_OTHER_SPELLING = "other_spelling"  # a defined role in another casing or spelling (5.2)
+ROLE_PRIVATE_URI = "private_uri"  # a private role written as a URI or URN (5.2)
+ROLE_NOT_A_STRING = "not_a_string"  # a JSON role is a string; the integer is the CBOR form (4.2.2)
+ROLE_UNRECOGNISED = "unrecognised"  # a string that is no defined role and no URI or URN (5.2)
+# A URI scheme: a letter, then letters, digits, "+", "." or "-", then ":" and
+# at least one more character (RFC 3986 section 3.1).
+_URI_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*:.", re.DOTALL)
 # The one switch that reads revision 00's two forms: a text alg with a hex val,
 # and a role spelled as a hyphenated label. It changes what is read, never the
 # tables: the tiers stay those of revision 01.
@@ -341,28 +347,42 @@ def read_digest(entry: object, accept_revision_00_forms: bool) -> dict:
     return _read_text_digest(alg, val)
 
 
+def _letters_and_digits(text: str) -> str:
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+_ROLE_BY_LETTERS = {_letters_and_digits(role): role for role in ROLES}
+
+
 def read_role(value: object) -> tuple[str | None, str]:
-    """(role, form) for a JSON component_role. Section 4.2.2 spells the six
-    roles with underscores. ``hyphen`` is revision 00's lowercase label, which
-    sequence 4 of GRASP's Claimant uses. ``other_spelling`` is any other
-    casing or spelling of a defined role, which section 5.2 tells a Verifier
-    to reject. Anything else, such as a private role URI, is ``other``."""
+    """(role, form) for a JSON component_role. In JSON a role is a string: one
+    of the six of section 4.2.2, spelled with underscores, or a private role,
+    which section 5.2 says MUST be a URI or URN. The integer is the CBOR form.
+    A string that equals a defined role once case-folded and stripped of every
+    character that is not a letter or a digit is another casing or spelling
+    of it, which section 5.2 tells a Verifier to reject; ``hyphen`` is the one
+    such spelling of revision 00, which the switch reads."""
     if not isinstance(value, str):
-        return None, ROLE_OTHER
+        return None, ROLE_NOT_A_STRING
     if value in ROLES:
         return value, ROLE_UNDERSCORE
-    folded = value.lower().replace("-", "_")
-    if folded not in ROLES:
-        return None, ROLE_OTHER
-    if value == value.lower() and "_" not in value:
-        return folded, ROLE_HYPHEN
-    return folded, ROLE_OTHER_SPELLING
+    role = _ROLE_BY_LETTERS.get(_letters_and_digits(value))
+    if role is not None:
+        return role, ROLE_HYPHEN if value == role.replace("_", "-") else ROLE_OTHER_SPELLING
+    return None, ROLE_PRIVATE_URI if _URI_SCHEME.match(value) else ROLE_UNRECOGNISED
 
 
 def role_reasons(label: str, value: object, accept_revision_00_forms: bool) -> list[str]:
-    """Section 5.2: a Verifier MUST reject a defined role in another casing or
-    spelling. Only revision 00's hyphen spelling has a switch."""
+    """Sections 4.2.2 and 5.2. A role that is not a string, another casing or
+    spelling of a defined role, or a string that is no URI or URN fails. Only
+    revision 00's hyphen spelling has a switch."""
     role, form = read_role(value)
+    if form == ROLE_NOT_A_STRING:
+        return [f"{label}: component_role {value!r} is not a string; in JSON a role is a string, "
+                "and the integer is the CBOR form (section 4.2.2)"]
+    if form == ROLE_UNRECOGNISED:
+        return [f"{label}: component_role {value!r} is none of the six roles of section 4.2.2 and not a "
+                "URI or URN, and section 5.2 says a private role MUST be a URI or URN in JSON"]
     if form == ROLE_OTHER_SPELLING or (form == ROLE_HYPHEN and not accept_revision_00_forms):
         reason = (
             f"{label}: component_role {value!r} spells the defined role {role!r} another way, "
@@ -658,7 +678,10 @@ def check_references(
     roots: list[dict] = []
     reasons: list[str] = []
     notes: list[str] = []
-    for ref in component.get("reference_measurements") or []:
+    references = component.get("reference_measurements")
+    if references is not None and not isinstance(references, list):
+        return roots, [f"{label}: reference_measurements is present but is not a list (section 4.3, Figure 3)"], notes
+    for ref in references or []:
         read = read_digest(ref, accept_revision_00_forms)
         if read["problem"]:
             reasons.append(f"{label}: reference measurement: {read['problem']}")
@@ -735,7 +758,8 @@ def check_component(
     missing = [f for f in REQUIRED_COMPONENT if f not in component]
     if missing:
         reasons.append(f"{label}: missing required field(s) {', '.join(missing)}")
-    reasons += role_reasons(label, component.get("component_role"), accept_revision_00_forms)
+    if "component_role" in component:  # a missing role is already a missing required field
+        reasons += role_reasons(label, component["component_role"], accept_revision_00_forms)
 
     raw_vector = component.get("transparency_vector")
     vector_problems = check_vector(raw_vector)
@@ -840,7 +864,7 @@ def count_tcb_nodes(components: list) -> tuple[int, bool]:
         if isinstance(submodules, list) and submodules:
             nested = True
         node_id = node.get("component_identifier")
-        if read_role(node.get("component_role"))[0] == UNTRUSTED_HOST or node_id in seen:
+        if read_role(node.get("component_role"))[0] == UNTRUSTED_HOST or (isinstance(node_id, str) and node_id in seen):
             continue
         if isinstance(node_id, str):
             seen.add(node_id)
@@ -878,13 +902,13 @@ def check_node_count(endorsement: dict, components: list) -> tuple[dict, list[st
 def role_notes(components_out: list[dict]) -> list[str]:
     others = sorted({
         str(comp.get("component_role")) for comp in walk_results(components_out)
-        if comp.get("component_role_form") == ROLE_OTHER
+        if comp.get("component_role_form") == ROLE_PRIVATE_URI
     })
     if not others:
         return []
     return [
-        f"{len(others)} role value(s) are none of the six of section 4.2.2 ({', '.join(others)}); "
-        "this tool applies no role rule to them"
+        f"{len(others)} private role value(s), written as a URI or URN as section 5.2 requires, are none "
+        f"of the six of section 4.2.2 ({', '.join(others)}); this tool applies no role rule to them"
     ]
 
 
