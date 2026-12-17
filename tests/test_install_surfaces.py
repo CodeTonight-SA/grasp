@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 INSTALL_HOSTS = (
     "claude-code", "claude-desktop", "claude-for-work",
-    "chatgpt", "codex", "gemini-cli", "antigravity",
+    "chatgpt", "codex", "gemini-cli", "antigravity", "opencode",
 )
 
 
