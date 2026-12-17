@@ -241,5 +241,7 @@ would add one more declared spelling, not one more check.
 Two things would let a root say more than "example": a case signed with a
 reviewer key that is not a test key and is bound out of band to a named
 reviewer, or a run of a verifier written by someone else. We asked Staford
-Titus for either. Neither would by itself make a root an anchor. Each would be
-an input to the policy check above.
+Titus for either in
+[our answer](https://github.com/CodeTonight-SA/grasp/issues/48#issuecomment-7805368386)
+of 17 December 2026. Neither would by itself make a root an anchor. Each would
+be an input to the policy check above.
