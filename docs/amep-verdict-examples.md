@@ -125,15 +125,20 @@ code and uses no network.
   that `reviewer-key.json` gives for its key id. The tool reads a signature
   written in base64 or as 128 hex characters. An envelope with no signature
   fails.
-- **2, the binding.** The statement must name this packet, by the SHA-256 of
-  the bytes of `packet.json`, and this key set, by the SHA-256 of `keys.json`
-  in RFC 8785 form. The tool writes that form itself, for the JSON values it
+- **2, the binding.** The statement must name this packet in
+  `predicate.packet.sha256`, by the SHA-256 of the bytes of `packet.json`, and
+  this key set in `predicate.keyset.sha256`, by the SHA-256 of `keys.json` in
+  RFC 8785 form. The tool writes that form itself, for the JSON values it
   meets. It refuses a key set with a number that has a fraction or an
   exponent, or an integer beyond 2^53 - 1, because those need the full
   RFC 8785 number rule, which it does not carry.
 
 It also reports whether the payload is itself in RFC 8785 form. That report
 does not change the exit code.
+
+It refuses a JSON object that holds one member name twice, in any of the three
+JSON files or in the statement, because two readers could take different
+values from it.
 
 ## The output for each case
 
@@ -223,6 +228,9 @@ files, in `test_the_opposite_verdict_passes_the_same_checks`.
   separately, as described above. The tool does not.
 - The signatures inside the packet. The tool reads `packet.json` only as bytes
   to hash.
+- Any other field of the statement, such as the in-toto `subject`, `_type` and
+  `predicateType`. The tool reads only `predicate.packet.sha256` and
+  `predicate.keyset.sha256`.
 - Whether the action was good. As Staford Titus says, even a root that passes
   check 3 says only that the verdict follows from these bytes.
 
