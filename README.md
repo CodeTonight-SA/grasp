@@ -494,9 +494,10 @@ verify <proof>.ots`) — not our code at all.
 ## TMIF (declaration layer)
 
 GRASP's claims are also published as a signed
-[TMIF Claimant document](docs/tmif.md) —
-[`draft-laurie-tmif-02`](https://datatracker.ietf.org/doc/draft-laurie-tmif/),
-*A Standard for Claiming Transparency and Falsifiability*. To be precise
+[TMIF Claimant document](docs/tmif.md), sequence 5, written for
+[`draft-laurie-rats-tmif-01`](https://www.ietf.org/archive/id/draft-laurie-rats-tmif-01.txt),
+*Transparency Metadata Endorsements and Appraisal Claims for Remote
+Attestation*. To be precise
 about the relationship: GRASP is **not** an implementation of TMIF. GRASP
 is the engine that produces tamper-evident records; TMIF is a declaration
 format above it, and GRASP makes a natural reference Claimant because its
@@ -505,7 +506,7 @@ what TMIF directs evaluators to verify. Where TMIF Claimants self-assert
 transparency levels, GRASP under-claims by policy — see
 [`docs/tmif.md`](docs/tmif.md) for the signed document, the verifying key,
 and a copy-paste verification snippet. For the full Verifier-side appraisal —
-signature, freshness, anti-rollback, Table 1 tiers, and chain replay — run the
+signature, freshness, anti-rollback, the tiers of §3.2, and chain replay — run the
 stand-alone `tools/grasp-tmif-evaluate` (Apache-2.0); see *Check it yourself*
 in [`docs/tmif.md`](docs/tmif.md).
 

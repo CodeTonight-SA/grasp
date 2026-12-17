@@ -18,30 +18,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or `GRASP_SIGNING_KEY` is unchanged: asking for the symmetric scheme is not a
   fallback. The default was chosen by the operator on 2026-10-18.
 
+- **`tools/grasp-tmif-evaluate` 0.3.0 follows revision 01 of the RATS draft**
+  (`draft-laurie-rats-tmif-01`). Table 1 has no record route, and a new
+  `record_replay_tier` follows Table 2 (§3.2), so the public decision chain
+  now reads L2 and record-replay tier 2 where it read L4 ([the
+  derivation](docs/tmif.md#how-the-decision-chain-reads-under-revision-01)).
+  By default it fails revision 00 forms: a text `alg` with a hex `val` (§4.3,
+  §4.3.1) and a role in another spelling such as `application-logic` (§5.2).
+  The sequence-4 Claimant uses both, so it passes only with the new switch
+  `--accept-revision-00-forms`, which says so in the output. `dimension_basis`
+  is renamed `verification_basis_by_dimension` (§4.4), and
+  `verification_basis` now covers the dimensions of both tiers (§3.3). Nested
+  submodules are appraised like components and reported under `submodules`
+  (§4.3, §5.1 item 3), and every appraisal lists its two `readings`. A role
+  must be a string (§4.2.2) and either a defined role or a URI or URN (§5.2),
+  and no badly shaped field crashes the tool. `tmif_version` must be "0.3.0",
+  and the plain fields the tool reads must have the types Figure 3 gives them
+  (§4.3).
+
+- **Sequence 5 of the TMIF Claimant is signed and replaces sequence 4.** It is
+  written for revision 01 (issued 2026-12-17, valid until 2027-03-17) and
+  passes the Evaluator with no switch. Sequence 4 is kept, byte for byte, in
+  `docs/tmif/superseded/`.
+
 ### Fixed
 
 - **`tools/grasp-tmif-evaluate` no longer labels a whole component
-  `mechanically_verified` because its record roots replayed.** The tool now
-  carries its own `tool_version`, 0.2.0, which is separate from the package
-  version. Todd Kirton showed on the IETF RATS list (9 December 2026) that two
-  endorsements differing only in their declared `verification_rigor` both
-  passed, one derived L5, and both read `mechanically_verified`, although
-  nothing had checked a proof. The appraisal now reports `dimension_basis`, one
-  basis per vector dimension: only `refval_reproducibility` can read
+  `mechanically_verified` because its record roots replayed.** Todd Kirton
+  showed on the IETF RATS list (9 December 2026) that two endorsements
+  differing only in their declared `verification_rigor` both passed, one
+  derived L5, and both read `mechanically_verified`, although nothing had
+  checked a proof. The appraisal now reports one basis per vector dimension,
+  in `verification_basis_by_dimension`: only `refval_reproducibility` can read
   `mechanically_verified`, and only for a declared deterministic replay whose
   every named root re-derived in that run. A component's `verification_basis`
-  is the weakest basis among the dimensions its Table 1 tier reads, which the
-  new `tier_dimensions` names. In this version that is always `self_asserted`,
-  because every tier above L0 reads two dimensions the tool cannot check. A
-  failed appraisal reports `not_appraised`. The output also carries
-  `tool_version` and `not_checked`, the list of what the tool never checks. A
-  consumer that read `verification_basis == "mechanically_verified"` now reads
-  `dimension_basis.refval_reproducibility`.
+  is the weakest basis among the dimensions that its two tiers read, which
+  `basis_dimensions` names. That is always `self_asserted` today, because
+  every tier above 0 reads two dimensions the tool cannot check. A failed
+  appraisal reports `not_appraised`. The output also carries the tool's own
+  `tool_version`, which is separate from the package version, and
+  `not_checked`, the list of what the tool never checks. A consumer that read
+  `verification_basis == "mechanically_verified"` now reads
+  `verification_basis_by_dimension.refval_reproducibility`. Tool version
+  0.2.0 first carried this fix, under the field name `dimension_basis`.
 
 ### Added
 
 - **TMIF record-replay vectors** in `docs/tmif/vectors/` (Apache-2.0): four
-  small synthetic chains, three signed endorsements, eleven cases with their
+  small synthetic chains, four signed endorsements, eleven cases with their
   expected results, and the leaf rule in prose, so a reader can be written
   without GRASP's code. They include a hash-preserving redacted bundle and the
   declared-rigor case. `generate.py --check` confirms the bytes.
