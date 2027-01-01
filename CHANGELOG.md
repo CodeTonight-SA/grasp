@@ -9,13 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **`tools/grasp-tmif-evaluate` 0.4.1 names every node in a signed refusal.** A
-  component without a usable identifier vanished from
-  `unattested_or_opaque_components`. It is now listed by its place in the
-  endorsement, such as `#/components/2` (§5.1 item 3).
-- **The check in `docs/tmif.md` no longer relies on what the result says about
-  itself.** It tests the Verifier's key against the endorsement's own signature,
-  and compares the key that the result names with the published one.
+- **`tools/grasp-tmif-evaluate` 0.4.1 names every node in a signed result.** A
+  component whose identifier was not text vanished from
+  `unattested_or_opaque_components`, and a missing or an empty one was listed
+  without a usable name. Each is now listed by its place in the endorsement's
+  JSON, such as `#/components/2` (§5.1 item 3).
+- **The check in `docs/tmif.md` now tests both signatures.** A reader verifies
+  the claims with the Claimant's key and the result with the Verifier's key, and
+  compares the two keys. Before, a result about a document that nobody had signed
+  passed the check.
 
 - **`docs/tmif.md` says where the replayed chain file is now.** The
   decision-chain repository's git history was restarted on 17 December 2026, so

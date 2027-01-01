@@ -135,8 +135,9 @@ def _shape_faults(claims: dict) -> list[str]:
         tmif = entry["ear_tmif_appraisal"]
         faults += [f"{label}: missing {name}" for name in TMIF_MANDATORY - tmif.keys()]
         faults += [f"{label}: unknown TMIF claim {name}" for name in tmif.keys() - TMIF_ALLOWED]
-        if not all(isinstance(node, str) for node in tmif.get("unattested_or_opaque_components", [])):
-            faults.append(f"{label}: a listed node is not text")
+        nodes = tmif.get("unattested_or_opaque_components", ["absent"])
+        if not nodes or not all(isinstance(node, str) and node for node in nodes):
+            faults.append(f"{label}: the list of nodes is empty or holds something without a name")
         if set(tmif["effective_guardrail_vector"]) != DIMENSIONS:
             faults.append(f"{label}: not the five vector dimensions")
     return faults
@@ -275,6 +276,25 @@ def _unchecked(claims: dict) -> set[str]:
     lines = [line.removeprefix("not checked: ") for line in claims["ear_status_details"] if line.startswith("not checked: ")]
     assert lines == claims[APPRAISAL_CLAIM]["not_checked"]
     return set(lines)
+
+
+def test_a_node_with_an_empty_name_is_listed_by_its_place_in_a_pass_too(tmp_path, keypair, jwk_path, verifier):
+    """An empty identifier is a string, so it passes, and it names nothing."""
+    doc = _current_doc()
+    doc["components"][0]["submodules"] = [{**doc["components"][0], "component_identifier": ""}]
+    _, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
+    assert code == 0
+    place = "#/components/0/submodules/0"
+    listed = {label: entry["ear_tmif_appraisal"]["unattested_or_opaque_components"] for label, entry in claims["submods"].items()}
+    assert listed == {"/components/0": ["urn:test:component:a", place], "/components/0/submodules/0": [place]}
+
+
+def test_only_a_pass_has_an_expiry_also_when_there_is_nothing_to_appraise(tmp_path, keypair, jwk_path, verifier):
+    """The page tells a program to look at exp, because an endorsement without
+    components passes and still reads not_appraised."""
+    _, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, _current_doc(components=[]))
+    assert code == 0 and "exp" in claims
+    assert claims["submods"][""]["ear_tmif_appraisal"]["verification_basis"] == "not_appraised"
 
 
 def test_a_replay_tier_that_nothing_replayed_rests_on_the_claimants_word(tmp_path, keypair, jwk_path, verifier):
@@ -536,64 +556,52 @@ def test_the_thumbprint_names_the_selected_key_of_a_set(tmp_path, keypair, jwk_p
 # The check that docs/tmif.md gives to a reader
 # ---------------------------------------------------------------------------
 
-def _thumbprint(jwk: dict) -> str:
-    """RFC 7638, written here and not taken from the tool."""
-    members = f'{{"crv":"Ed25519","kty":"OKP","x":"{jwk["x"]}"}}'
-    return _b64url(hashlib.sha256(members.encode()).digest())
-
-
-def _run_page_check(folder: Path, claimant: dict) -> subprocess.CompletedProcess:
-    """The page pins the thumbprint of the published Claimant. Here the
-    endorsement is the test's own, so its key takes that place."""
+def _run_page_check(folder: Path) -> subprocess.CompletedProcess:
     page = (ROOT / "docs" / "tmif.md").read_text(encoding="utf-8")
     section = page.split("## Sign the result\n")[1].split("\n## ")[0]
     (code,) = re.findall(r"```python\n(.*?)```", section, re.S)
-    published = _thumbprint(json.loads(REAL_JWK.read_text(encoding="utf-8")))
-    assert code.count(published) == 1, "the page must name the Claimant's published key"
-    code = code.replace(published, _thumbprint(claimant))
     return subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True, timeout=60)
 
 
 def test_the_page_s_own_check_accepts_a_good_result_and_refuses_each_bad_one(tmp_path, keypair, jwk_path, verifier):
-    result, claims, jws_path, _ = _sign_result(tmp_path, keypair, jwk_path, verifier, _current_doc())
+    """The check has to hold against a signer who never ran this tool, so each
+    bad result here is well signed and lies in exactly one way."""
+    _, claims, jws_path, _ = _sign_result(tmp_path, keypair, jwk_path, verifier, _current_doc())
+    good_jws = jws_path.read_bytes()
+    _break_signature(jws_path)
+    broken_jws = jws_path.read_bytes()
     folder = tmp_path / "reader"
     (folder / "docs" / "tmif").mkdir(parents=True)
-    endorsement = folder / "docs" / "tmif" / "grasp-tmif-claimant.jws"
+    (folder / "docs" / "tmif" / "claimant-public-key.jwk.json").write_text(json.dumps(keypair[1]), encoding="utf-8")
 
-    def lay_out(claims: dict, key: Ed25519PrivateKey, jws: bytes = jws_path.read_bytes()) -> None:
+    def check(claims: dict, key: Ed25519PrivateKey, jws: bytes = good_jws) -> subprocess.CompletedProcess:
         signed = _load_tool().sign_claims(claims, key)
         (folder / "result.jwt").write_text(signed["jws"], encoding="utf-8")
         (folder / "verifier.jwk.json").write_text(json.dumps(signed["verifier_key"]), encoding="utf-8")
-        endorsement.write_bytes(jws)
+        (folder / "docs" / "tmif" / "grasp-tmif-claimant.jws").write_bytes(jws)
+        return _run_page_check(folder)
 
-    lay_out(claims, verifier[0])
-    good = _run_page_check(folder, keypair[1])
+    def about(jws: bytes) -> dict:
+        named = {"alg": -16, "val": _b64url(hashlib.sha256(jws).digest())}
+        return {**claims, APPRAISAL_CLAIM: {**claims[APPRAISAL_CLAIM], "endorsement": named}}
+
+    good = check(claims, verifier[0])
     assert good.returncode == 0, good.stderr
     assert "/components/0 self_asserted" in good.stdout
 
-    bad = {
-        "expired": ({**claims, "exp": int(time.time()) - 1}, verifier[0]),
-        "says more": ({**claims, "ear_status": "affirming"}, verifier[0]),
-        "speaking twice": (claims, keypair[0]),
-        "another document": (claims, verifier[0], b"another document"),
-    }
-    # The Claimant signs a result about itself and names a stranger's key in it.
-    about = {**claims[APPRAISAL_CLAIM], "endorsement_key_thumbprint": _thumbprint(result["signed_result"]["verifier_key"])}
-    lay_out({**claims, APPRAISAL_CLAIM: about}, keypair[0])
-    lie = _run_page_check(folder, keypair[1])
-    assert lie.returncode != 0 and "speaking twice" in lie.stderr, lie.stderr
-    # An honest Verifier that checked the claim with some other key says so, and the reader must notice.
-    lay_out({**claims, APPRAISAL_CLAIM: about}, verifier[0])
-    other = _run_page_check(folder, keypair[1])
-    assert other.returncode != 0 and "another party's claim" in other.stderr, other.stderr
-    for why, case in bad.items():
-        lay_out(*case)
-        refused = _run_page_check(folder, keypair[1])
+    for why, refused in {
+        "expired": check({**claims, "exp": int(time.time()) - 1}, verifier[0]),
+        "says more": check({**claims, "ear_status": "affirming"}, verifier[0]),
+        "speaking twice": check(claims, keypair[0]),
+        "another document": check(about(broken_jws), verifier[0]),
+        # A result about a document that nobody signed, which names it correctly.
+        "InvalidSignature": check(about(broken_jws), verifier[0], broken_jws),
+    }.items():
         assert refused.returncode != 0 and why in refused.stderr, (why, refused.stderr)
 
-    lay_out(claims, verifier[0])
+    check(claims, verifier[0])
     (folder / "verifier.jwk.json").write_text(json.dumps(keypair[1]), encoding="utf-8")
-    assert "InvalidSignature" in _run_page_check(folder, keypair[1]).stderr
+    assert "InvalidSignature" in _run_page_check(folder).stderr, "a result that this key did not sign"
 
 
 # ---------------------------------------------------------------------------

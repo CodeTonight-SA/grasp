@@ -1303,15 +1303,21 @@ def pointed_results(components_out: list[dict], parent: str = "/components"):
     for index, result in enumerate(components_out):
         pointer = f"{parent}/{index}"
         yield pointer, result
-        yield from pointed_results(result.get("submodules") or [], f"{pointer}/submodules")
+        yield from pointed_submodules(pointer, result)
+
+
+def pointed_submodules(pointer: str, result: dict):
+    """The same for the submodules below one result."""
+    yield from pointed_results(result.get("submodules") or [], f"{pointer}/submodules")
 
 
 def node_name(pointer: str, node: dict) -> str:
     """The node's identifier. A node without a usable one is named by its
-    place in the endorsement, as a URI fragment (RFC 6901 section 6), because
-    every unverified node MUST be listed (5.1 item 3)."""
+    place in the endorsement's JSON, as a URI fragment (RFC 6901 section 6),
+    because every unverified node MUST be listed (5.1 item 3)."""
     name = node["component_identifier"]
-    return name if isinstance(name, str) and name != UNIDENTIFIED else f"#{pointer}"
+    usable = isinstance(name, str) and name not in ("", UNIDENTIFIED)
+    return name if usable else f"#{pointer}"
 
 
 def ear_entry(component: dict, nodes: list[str]) -> dict:
@@ -1337,20 +1343,22 @@ def ear_entry(component: dict, nodes: list[str]) -> dict:
 
 
 def ear_submods(result: dict) -> dict:
-    """Each label is a JSON Pointer into the endorsement, so no label can
+    """Each label is a JSON Pointer into the endorsement's JSON, so no label can
     clash and none is taken from the document's text. A failed appraisal
     establishes nothing (3.3), so its one entry is for the whole document,
     whose pointer is "". An endorsement without components gets the same
     entry, because EAR requires at least one."""
+    def names(nodes: list[tuple[str, dict]]) -> list[str]:
+        return [node_name(pointer, node) for pointer, node in nodes]
+
     found = list(pointed_results(result["components"]))
     if found and result["verdict"] == "pass":
         return {
-            pointer: ear_entry(entry, [node["component_identifier"] for node in walk_results([entry])])
+            pointer: ear_entry(entry, names([(pointer, entry), *pointed_submodules(pointer, entry)]))
             for pointer, entry in found
         }
     redacted = any(node.get("record_bundle_redacted") is True for _, node in found)
-    whole = {**NOTHING_ESTABLISHED, "record_bundle_redacted": redacted}
-    return {"": ear_entry(whole, [node_name(pointer, node) for pointer, node in found])}
+    return {"": ear_entry({**NOTHING_ESTABLISHED, "record_bundle_redacted": redacted}, names(found))}
 
 
 def open_checks(result: dict) -> list[str]:
