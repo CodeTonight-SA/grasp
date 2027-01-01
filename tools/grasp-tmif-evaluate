@@ -145,7 +145,7 @@ TIER_NAMES = ["L0", "L1a", "L1b", "L2", "L3", "L4", "L5"]  # Table 1, codes 0 to
 # Formally Verified Replay.
 REPLAY_TIER_NAMES = ["none", "anchored_root", "deterministic_replay", "formally_verified_replay"]
 TOOL_NAME = "grasp-tmif-evaluate"
-TOOL_VERSION = "0.4.0"  # this tool's own number, separate from the package version
+TOOL_VERSION = "0.4.1"  # this tool's own number, separate from the package version
 DRAFT = "draft-laurie-rats-tmif-01"
 DIMENSIONS = tuple(VECTOR_MAX)
 DETERMINISTIC_REPLAY = 3  # the refval_reproducibility code for deterministic_replay (3.1)
@@ -212,6 +212,7 @@ REQUIRED_COMPONENT = (
 )
 # Figure 3 (section 4.3) fixes tmif_version to this literal for revision 01.
 FORMAT_VERSION = "0.3.0"
+UNIDENTIFIED = "<unidentified component>"  # stands in a result for a missing component_identifier
 # Plain fields this tool reads that Figure 3 types as tstr or uri-or-urn, and
 # uri-or-urn is tstr (section 4.2.2). Another JSON type fails; "" does not.
 TOP_TEXT_FIELDS = ("system_identifier", "system_version", "endorsement_id")
@@ -816,7 +817,7 @@ def check_component(
         where = f"a submodule of {parent_label}" if parent_label else "a component entry"
         return {"component_identifier": None}, [f"{where} is not an object"], []
 
-    cid = component.get("component_identifier", "<unidentified component>")
+    cid = component.get("component_identifier", UNIDENTIFIED)
     label = f"submodule {cid} of {parent_label}" if parent_label else f"component {cid}"
     reasons: list[str] = []
     missing = [f for f in REQUIRED_COMPONENT if f not in component]
@@ -1302,7 +1303,21 @@ def pointed_results(components_out: list[dict], parent: str = "/components"):
     for index, result in enumerate(components_out):
         pointer = f"{parent}/{index}"
         yield pointer, result
-        yield from pointed_results(result.get("submodules") or [], f"{pointer}/submodules")
+        yield from pointed_submodules(pointer, result)
+
+
+def pointed_submodules(pointer: str, result: dict):
+    """The same for the submodules below one result."""
+    yield from pointed_results(result.get("submodules") or [], f"{pointer}/submodules")
+
+
+def node_name(pointer: str, node: dict) -> str:
+    """The node's identifier. A node without a usable one is named by its
+    place in the endorsement's JSON, as a URI fragment (RFC 6901 section 6),
+    because every unverified node MUST be listed (5.1 item 3)."""
+    name = node["component_identifier"]
+    usable = isinstance(name, str) and name not in ("", UNIDENTIFIED)
+    return name if usable else f"#{pointer}"
 
 
 def ear_entry(component: dict, nodes: list[str]) -> dict:
@@ -1328,20 +1343,22 @@ def ear_entry(component: dict, nodes: list[str]) -> dict:
 
 
 def ear_submods(result: dict) -> dict:
-    """Each label is a JSON Pointer into the endorsement, so no label can
+    """Each label is a JSON Pointer into the endorsement's JSON, so no label can
     clash and none is taken from the document's text. A failed appraisal
     establishes nothing (3.3), so its one entry is for the whole document,
     whose pointer is "". An endorsement without components gets the same
     entry, because EAR requires at least one."""
-    def names(nodes: list[dict]) -> list[str]:
-        found = [node["component_identifier"] for node in walk_results(nodes)]
-        return [name for name in found if isinstance(name, str)]
+    def names(nodes: list[tuple[str, dict]]) -> list[str]:
+        return [node_name(pointer, node) for pointer, node in nodes]
 
-    components = result["components"]
-    if components and result["verdict"] == "pass":
-        return {pointer: ear_entry(entry, names([entry])) for pointer, entry in pointed_results(components)}
-    redacted = any(node.get("record_bundle_redacted") is True for node in walk_results(components))
-    return {"": ear_entry({**NOTHING_ESTABLISHED, "record_bundle_redacted": redacted}, names(components))}
+    found = list(pointed_results(result["components"]))
+    if found and result["verdict"] == "pass":
+        return {
+            pointer: ear_entry(entry, names([(pointer, entry), *pointed_submodules(pointer, entry)]))
+            for pointer, entry in found
+        }
+    redacted = any(node.get("record_bundle_redacted") is True for _, node in found)
+    return {"": ear_entry({**NOTHING_ESTABLISHED, "record_bundle_redacted": redacted}, names(found))}
 
 
 def open_checks(result: dict) -> list[str]:

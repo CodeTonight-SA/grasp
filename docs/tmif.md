@@ -235,41 +235,48 @@ with the TMIF extension of §4.4. It says:
 | `ear_status_details` | The same for people: the reasons for a failure, what was not checked, the two readings of the draft that the result depends on, and every note |
 | `effective_guardrail_vector` | The vector that the Claimant declared. `verification_basis_by_dimension` says which of its values were re-derived |
 | `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay. After a failed appraisal it is `not_appraised` |
-| `unattested_or_opaque_components` | The component and every submodule below it, because this tool attests none (§5.1 item 3) |
+| `unattested_or_opaque_components` | The component and every submodule below it, because this tool attests none (§5.1 item 3). One without a usable name is listed by its place, such as `#/components/2` |
 | `record_bundle_redacted` | Only present when the Claimant declares a redaction (§3.1.1). Its absence proves nothing, because the tool does not look for redactions |
 | `all_tcb_nodes_attested`, `foundational_tcb_transparent` | Always `false`. §4.4 makes both mandatory, and this tool attests no node |
-| `exp` | The endorsement's own `valid_until`. A failed appraisal has no `exp`: it says what was true at `iat`, and nothing more |
+| `exp` | The endorsement's own `valid_until`. Only a pass has one, and that is how a program tells a pass from a failure. A failure says what was true at `iat`, and nothing more |
 | `ear_verifier_id` | The software that made the result, and who builds it. It does not say who signed: only the key does |
 
-Each `submods` label is a JSON Pointer (RFC 6901) into the endorsement, such
-as `/components/2`. A failed appraisal has one entry, for the whole document,
+Each `submods` label is a JSON Pointer (RFC 6901) into the endorsement's JSON,
+such as `/components/2`. A failed appraisal has one entry, for the whole document,
 and the pointer of the whole document is the empty string.
 
 Nothing is signed about an endorsement whose own signature does not verify.
 Such a document is nobody's claim, so there is nobody to answer.
 `signed_result` is then `null`, and a note says why.
 
-A reader needs no GRASP code to check a result. They need the Verifier's key,
-fetched from the place where the Verifier publishes it, and never taken from
-the result:
+A reader needs no GRASP code to check a result. They need two public keys: the
+Verifier's, fetched from the place where the Verifier publishes it and never
+taken from the result, and the Claimant's, which [the first section on this
+page](#verify-the-signature-and-the-payload-no-trust-in-us-needed-for-that-step)
+says how to compare with the published one:
 
 ```python
 import base64, hashlib, json, time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 unb64 = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
-head, body, signature = open("result.jwt").read().strip().split(".")
-jwk = json.load(open("verifier.jwk.json"))  # fetched from the Verifier's own site
-Ed25519PublicKey.from_public_bytes(unb64(jwk["x"])).verify(unb64(signature), f"{head}.{body}".encode())
 
-claims = json.loads(unb64(body))
-about = claims["https://codetonight.co.za/grasp/tmif-appraisal"]
+def signed_by(jwk, token):
+    head, body, signature = token.decode().strip().split(".")
+    Ed25519PublicKey.from_public_bytes(unb64(jwk["x"])).verify(unb64(signature), f"{head}.{body}".encode())
+    return json.loads(unb64(body))
+
+verifier = json.load(open("verifier.jwk.json"))  # fetched from the Verifier's own site
+claimant = json.load(open("docs/tmif/claimant-public-key.jwk.json"))
 endorsement = open("docs/tmif/grasp-tmif-claimant.jws", "rb").read()
-signer = hashlib.sha256(f'{{"crv":"Ed25519","kty":"OKP","x":"{jwk["x"]}"}}'.encode()).digest()
+signed_by(claimant, endorsement)
+claims = signed_by(verifier, open("result.jwt", "rb").read())
+about = claims["https://codetonight.co.za/grasp/tmif-appraisal"]
+
+assert unb64(verifier["x"]) != unb64(claimant["x"]), "one party speaking twice"
+assert unb64(about["endorsement"]["val"]) == hashlib.sha256(endorsement).digest(), "about another document"
 assert time.time() < claims.get("exp", float("inf")), "expired"
 assert claims["ear_status"] == "incomplete", "says more than this tool can know"
-assert unb64(about["endorsement"]["val"]) == hashlib.sha256(endorsement).digest(), "about another document"
-assert unb64(about["endorsement_key_thumbprint"]) != signer, "one party speaking twice"
 
 print("not checked:", ", ".join(about["not_checked"]))
 for pointer, entry in claims["submods"].items():
