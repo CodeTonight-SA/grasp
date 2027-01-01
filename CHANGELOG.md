@@ -17,8 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The check in `docs/tmif.md` now tests both signatures.** A reader verifies
   the claims with the Claimant's key and the result with the Verifier's key, and
   compares the two keys. Before, a result about a document that nobody had signed
-  passed the check. The page also says what the check cannot show: whether the
-  Verifier is honest.
+  passed the check. The page also says what the check cannot show: whose keys
+  they are, and whether the Verifier's work is right.
 
 - **`docs/tmif.md` says where the replayed chain file is now.** The
   decision-chain repository's git history was restarted on 17 December 2026, so
