@@ -17,6 +17,13 @@ python3 -m venv .venv
 .venv/bin/python -m pytest tests -q
 ```
 
+The tests of signing and of the TMIF and AMEP tools need `cryptography` and
+skip without it. To run them too, install the extra first:
+
+```bash
+.venv/bin/pip install -e ".[pqc]"
+```
+
 Requires Python ≥ 3.10 on a POSIX system (file locking uses `fcntl`). CI runs
 this same command on Python 3.10, 3.11, and 3.12 — see
 `.github/workflows/ci.yml`. A change is not ready until the suite is green in

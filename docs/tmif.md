@@ -236,6 +236,7 @@ with the TMIF extension of §4.4. It says:
 | `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay |
 | `all_tcb_nodes_attested`, `foundational_tcb_transparent` | Always `false`. §4.4 makes both mandatory, and this tool attests no node |
 | `exp` | The endorsement's own `valid_until`. A signed failure has no `exp` |
+| `ear_verifier_id` | The software that made the result, and who builds it. It does not say who signed: only the key does |
 
 Each `submods` label is a JSON Pointer (RFC 6901) into the endorsement, such
 as `/components/2`. A failed appraisal has one entry, for the whole document,

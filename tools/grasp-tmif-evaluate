@@ -1286,7 +1286,8 @@ def pointed_results(components_out: list[dict], parent: str = "/components"):
 
 def ear_entry(status: str, component: dict) -> dict:
     """One submods entry (EAR 3.2) with the TMIF extension (4.4). The vector
-    is the declared one; the basis says what each value of it rests on."""
+    is the declared one; the basis says what each value of it rests on. The
+    entry names no eat_profile, because TMIF defines none for its extension."""
     vector = component["transparency_vector"]
     tmif = {
         "foundational_tcb_transparent": False,
