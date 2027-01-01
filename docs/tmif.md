@@ -231,7 +231,7 @@ with the TMIF extension of §4.4. It says:
 | Claim | Meaning |
 |---|---|
 | `https://codetonight.co.za/grasp/tmif-appraisal` | What was appraised. `endorsement` is the SHA-256 of the `.jws` file, the rule `supersedes` follows (§4.3.1). `endorsement_key_thumbprint` names the key that its signature was checked with (RFC 7638). `not_checked` lists every check that was not made, for programs. The rollback check and the chain replay are optional, and each is listed when it did not run |
-| `ear_status` | Always `incomplete`. This tool appraises no running system, so it can call none trustworthy or untrustworthy |
+| `ear_status` | Always `incomplete`. This tool appraises no running system, so it can call none trustworthy or untrustworthy. For a vector without assertions the draft forbids `none` and names no other status. One of its authors answers `incomplete` in [an open issue](https://github.com/ietf-rats-wg/draft-ietf-rats-ear/issues/91) |
 | `ear_status_details` | The same for people: the reasons for a failure, what was not checked, the two readings of the draft that the result depends on, and every note |
 | `effective_guardrail_vector` | The vector that the Claimant declared. `verification_basis_by_dimension` says which of its values were re-derived |
 | `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay. After a failed appraisal it is `not_appraised` |
@@ -285,6 +285,12 @@ for pointer, entry in claims["submods"].items():
 
 What a signed result does not say:
 
+- **The check above does not repeat the appraisal.** It shows which key signed
+  which statement about which document. Whose key that is rests on where you
+  got it. A Verifier who signs a false `verification_basis` still passes. To
+  test the Verifier's work, run the same version of the Evaluator on the same
+  files, with the same options. That does not test whether the Claimant told
+  the truth.
 - **It attests no running system.** The tool appraises an endorsement and a
   published record, not Evidence from an Attester. So all eight claims of the
   AR4SI vector read 0, which means that no claim is being made.
