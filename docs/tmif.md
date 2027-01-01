@@ -202,9 +202,86 @@ finding about the document. This Claimant expires `2027-03-17` — pass
 freshness check to fail after that date until a refreshed `.jws` is
 published.
 
+## Sign the result
+
+The appraisal is unsigned JSON, so a reader has only the sender's word for it.
+With `--sign-with` the Evaluator also signs its result, as a RATS Verifier
+does, with the key of whoever runs it:
+
+```bash
+openssl genpkey -algorithm ed25519 -out verifier.pem
+python3 tools/grasp-tmif-evaluate \
+  docs/tmif/grasp-tmif-claimant.json \
+  docs/tmif/grasp-tmif-claimant.jws \
+  --jwks https://codetonight.co.za/.well-known/jwks.json \
+  --chain https://raw.githubusercontent.com/CodeTonight-SA/grip-decision-chain/main/idr-public.jsonl \
+  --prefixes 501,3996 \
+  --sign-with verifier.pem > appraisal.json
+jq -r .signed_result.jws appraisal.json > result.jwt
+jq .signed_result.verifier_key appraisal.json > verifier.jwk.json
+```
+
+Keep `verifier.pem` private. Publish `verifier.jwk.json` at a place you
+control, so that a reader gets your key from you and not from the result.
+
+`result.jwt` is an EAT Attestation Result
+([draft-ietf-rats-ear-07](https://datatracker.ietf.org/doc/draft-ietf-rats-ear/07/))
+with the TMIF extension of §4.4. It says:
+
+| Claim | Meaning |
+|---|---|
+| `https://codetonight.co.za/grasp/appraised-endorsement` | Which endorsement the result is about: the SHA-256 of its `.jws` file, the rule `supersedes` follows (§4.3.1) |
+| `ear_status` | `incomplete` when every check passed, because the checks under `not_checked` were not made. `contraindicated` when a check failed. Never `affirming` |
+| `ear_status_details` | After a pass, what was not checked, and every note. After a failure, the reasons |
+| `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay |
+| `all_tcb_nodes_attested`, `foundational_tcb_transparent` | Always `false`. §4.4 makes both mandatory, and this tool attests no node |
+| `exp` | The endorsement's own `valid_until`. A signed failure has no `exp` |
+
+Each `submods` label is a JSON Pointer (RFC 6901) into the endorsement, such
+as `/components/2`. A failed appraisal has one entry, for the whole document,
+and the pointer of the whole document is the empty string.
+
+To check a result you need the Verifier's key and no GRASP code:
+
+```python
+import base64, hashlib, json
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+unb64 = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+head, body, signature = open("result.jwt").read().strip().split(".")
+jwk = json.load(open("verifier.jwk.json"))  # from the Verifier, not from the result
+Ed25519PublicKey.from_public_bytes(unb64(jwk["x"])).verify(unb64(signature), f"{head}.{body}".encode())
+
+claims = json.loads(unb64(body))
+named = claims["https://codetonight.co.za/grasp/appraised-endorsement"]["val"]
+assert unb64(named) == hashlib.sha256(open("docs/tmif/grasp-tmif-claimant.jws", "rb").read()).digest()
+for pointer, entry in claims["submods"].items():
+    print(pointer, entry["ear_status"], entry["ear_tmif_appraisal"]["verification_basis"])
+```
+
+What a signed result does not say:
+
+- **It attests no running system.** The tool appraises an endorsement and a
+  published record, not Evidence from an Attester. So all eight claims of the
+  AR4SI vector read 0, which means that no claim is being made.
+- **It gives no tier for a data path.** It leaves out
+  `effective_guardrail_tier`, because §5.1 item 3 may cap that tier at L0.
+  Whether it does here is [an open
+  question](#a-tier-is-per-component-and-no-node-is-attested).
+- **Another key is not another party.** The tool refuses the key that signed
+  the endorsement, because one party speaking twice is not a second opinion.
+  It cannot see that a different key has the same owner, so the reader decides
+  whose key to trust. This repository publishes no signed result about its own
+  Claimant: that would be CodeTonight vouching for CodeTonight.
+- **It answers no challenge.** It carries no nonce. A reader who needs a
+  fresh result compares `iat` with the clock, or asks for a new one.
+
+`--sign-with` takes neither `--now` nor `--accept-revision-00-forms`, because
+a signed result carries the real time and follows revision 01.
+
 ## What the Evaluator verifies, and what it only reports
 
-Version 0.3.0 follows `draft-laurie-rats-tmif-01`. It checks the signature,
+From version 0.3.0 the Evaluator follows `draft-laurie-rats-tmif-01`. It checks the signature,
 the key binding, freshness, the format version (`tmif_version` is "0.3.0"),
 the type of each plain field it reads (§4.3, Figure 3), the role of each
 component, the digest entries, rollback (with `--previous`), the vector
@@ -252,7 +329,9 @@ item 3). It never fails on that. It attests no node, so it cannot say that all
 nodes are attested, and it prints no `all_tcb_nodes_attested`. What a full
 Verifier does with unattested nodes is stated under [A tier is per component,
 and no node is attested](#a-tier-is-per-component-and-no-node-is-attested). It
-prints no other EAR field of §4.4 that it does not compute.
+prints no other EAR field of §4.4 that it does not compute. A [signed
+result](#sign-the-result) has to carry `all_tcb_nodes_attested`, and there it is
+always `false`.
 
 Nested submodules (§4.3, Figure 3) are appraised exactly like components, to
 eight levels below the top, and each result is reported under `submodules` in
@@ -348,7 +427,8 @@ repository](https://github.com/AMathur20/draft-laurie-rats-tmif/issues/5). The
 item opens with the case where plaintext user data crosses several nodes, and
 its examples are a TEE host with an accelerator and a composite subsystem with
 nested components. The Evaluator does not decide the question. It lists node
-attestation under `not_checked`. Leaving the count out would not change the
+attestation under `not_checked`, and a signed result leaves out
+`effective_guardrail_tier`. Leaving the count out would not change the
 reading. The same item says: *"If total_tcb_node_count is omitted on a
 multi-node or nested endorsement, disagrees with the recursive TCB node count,
 or if any TCB node (including any recursive submodule) is omitted, unattested,
@@ -423,3 +503,6 @@ The Claimant, sequence 5, expires `2027-03-17`; revision 01 of both drafts
 expires 18 June 2027, as the header of each states. Stale declarations are worse than none — if you are
 reading this after expiry and no refreshed `.jws` exists, treat the
 declaration (not the engine) as lapsed.
+
+A signed result that says `affirming`, or that verifies under the key of the
+endorsement it names, shows that [Sign the result](#sign-the-result) is wrong.

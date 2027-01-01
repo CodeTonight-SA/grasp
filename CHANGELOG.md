@@ -89,6 +89,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`tools/grasp-tmif-evaluate` 0.4.0 signs its result with `--sign-with`.**
+  The signed result is an EAT Attestation Result (`draft-ietf-rats-ear-07`)
+  with the TMIF extension of §4.4, made with the key of whoever runs the tool.
+  It names the appraised endorsement by digest, carries the weakest
+  `verification_basis` per component and expires with the endorsement. Its
+  status is `incomplete` on a pass and `contraindicated` on a failure, never
+  `affirming`, because the tool attests no node and leaves the `not_checked`
+  list unchecked. The key that signed the endorsement is refused. Without the
+  option only `tool_version` changes in the output. [How to sign a result and
+  check one](docs/tmif.md#sign-the-result).
+
 - **`tools/grasp-amep-verdict-check` (Apache-2.0) and
   `docs/amep-verdict-examples.md`: two signed AMEP verdicts as worked
   examples, with a stand-alone check of their signature and bindings.** On
