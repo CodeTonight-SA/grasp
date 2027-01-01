@@ -1218,6 +1218,8 @@ EAT_JWT_TYPE = "eat+jwt"  # the media type of RFC 9782, without "application/"
 VERIFIER_DEVELOPER = "https://codetonight.co.za"  # who is responsible for this build (AR4SI 3.3)
 # Names the appraised endorsement. A collision-resistant claim name, as
 # section 4.1 of the EAR draft recommends for a claim it does not define.
+# EAR's own ear_input_digest does not fit: it covers an input that travels as
+# one unit (3.1.1), and this tool can take a chain and a previous JWS as well.
 ENDORSEMENT_CLAIM = "https://codetonight.co.za/grasp/appraised-endorsement"
 COSE_SHA_256 = -16
 # The AR4SI tier (2.3.2) a verdict gets. A pass is not affirming, because
@@ -1253,17 +1255,24 @@ def load_signing_key(source: str) -> Ed25519PrivateKey:
     return key
 
 
-def refuse_own_endorsement(key: Ed25519PrivateKey, header_b64: str, payload_b64: str, sig_b64: str) -> None:
-    """Reads the endorsement's signature itself, so it holds whatever the JWK
-    or the JWK Set says. It compares keys, not owners: another key of the
-    same party passes, and only the Relying Party can judge that."""
+def refuse_own_endorsement(
+    key: Ed25519PrivateKey, key_candidate: dict | None, header_b64: str, payload_b64: str, sig_b64: str,
+) -> None:
+    """Asks both the signature and the selected JWK, because a key set may
+    leave the key out and a signature may be broken. It compares keys, not
+    owners: another key of the same party passes, and only the Relying Party
+    can judge that."""
+    public_key = key.public_key()
+    named = str((key_candidate or {}).get("x")).rstrip("=") == verifier_jwk(public_key)["x"]
     try:
-        key.public_key().verify(_b64url_decode(sig_b64), f"{header_b64}.{payload_b64}".encode("ascii"))
+        public_key.verify(_b64url_decode(sig_b64), f"{header_b64}.{payload_b64}".encode("ascii"))
+        signed = True
     except (InvalidSignature, ValueError):
-        return
-    raise InputError(
-        "the --sign-with key also signed the endorsement, so the result would be the same party speaking twice"
-    )
+        signed = False
+    if named or signed:
+        raise InputError(
+            "the --sign-with key also signed the endorsement, so the result would be the same party speaking twice"
+        )
 
 
 def verifier_jwk(public_key: Ed25519PublicKey) -> dict:
@@ -1316,12 +1325,27 @@ def ear_submods(result: dict) -> dict:
     return entries or {"": ear_entry(status, NOTHING_ESTABLISHED)}
 
 
+def open_checks(result: dict) -> list[str]:
+    """What this appraisal left unchecked: what the tool never checks, and the
+    optional checks, --previous and --chain, that did not run this time."""
+    roots = [root for entry in walk_results(result["components"]) for root in entry.get("runtime_record_roots", [])]
+    optional = {
+        "rollback": result["rollback"] == "skipped",
+        "runtime_record_roots": any(root["status"] == "not_checked" for root in roots),
+    }
+    return [*result["not_checked"], *(name for name, is_open in optional.items() if is_open)]
+
+
 def ear_claims(result: dict, jws_bytes: bytes, now: datetime) -> dict:
     """The claims to sign. The endorsement is named by the SHA-256 of its JWS
     file, the rule ``supersedes`` follows (4.3.1). A pass expires with the
     endorsement. A refusal authorises nothing, so it does not expire."""
     passed = result["verdict"] == "pass"
-    limits = [f"not checked: {item}" for item in result["not_checked"]] + result["notes"]
+    limits = [
+        *(f"not checked: {item}" for item in open_checks(result)),
+        *(f"reading: {text}" for text in result["readings"]),
+        *result["notes"],
+    ]
     claims = {
         "eat_profile": EAR_PROFILE,
         "iat": int(now.timestamp()),
@@ -1417,11 +1441,10 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(header, dict):
             raise InputError("the JWS header is not a JSON object")
 
+        key_candidate, key_location, key_mode = _select_key(args.jwk, args.jwks, header.get("kid"))
         signing_key = load_signing_key(args.sign_with) if args.sign_with else None
         if signing_key:
-            refuse_own_endorsement(signing_key, header_b64, payload_b64, sig_b64)
-
-        key_candidate, key_location, key_mode = _select_key(args.jwk, args.jwks, header.get("kid"))
+            refuse_own_endorsement(signing_key, key_candidate, header_b64, payload_b64, sig_b64)
 
         previous_doc = previous_digest = None
         if args.previous:

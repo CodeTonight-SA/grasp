@@ -232,7 +232,8 @@ with the TMIF extension of §4.4. It says:
 |---|---|
 | `https://codetonight.co.za/grasp/appraised-endorsement` | Which endorsement the result is about: the SHA-256 of its `.jws` file, the rule `supersedes` follows (§4.3.1) |
 | `ear_status` | `incomplete` when every check passed, because the checks under `not_checked` were not made. `contraindicated` when a check failed. Never `affirming` |
-| `ear_status_details` | After a pass, what was not checked, and every note. After a failure, the reasons |
+| `ear_status_details` | After a pass, what was not checked, the two readings of the draft that the result depends on, and every note. The rollback check and the chain replay are optional, and each is listed here when it did not run. After a failure, the reasons |
+| `effective_guardrail_vector` | The vector that the Claimant declared. `verification_basis_by_dimension` says which of its values were re-derived |
 | `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay |
 | `all_tcb_nodes_attested`, `foundational_tcb_transparent` | Always `false`. §4.4 makes both mandatory, and this tool attests no node |
 | `exp` | The endorsement's own `valid_until`. A signed failure has no `exp` |

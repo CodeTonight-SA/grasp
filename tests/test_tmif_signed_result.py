@@ -242,7 +242,45 @@ def test_the_limits_and_the_notes_are_signed_too(tmp_path, keypair, jwk_path, ve
     result, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
     assert code == 0, result["reasons"]
     assert result["notes"], "the fixture must produce a note"
-    assert claims["ear_status_details"] == [f"not checked: {item}" for item in result["not_checked"]] + result["notes"]
+    assert claims["ear_status_details"] == [
+        *(f"not checked: {item}" for item in [*result["not_checked"], "rollback"]),
+        *(f"reading: {text}" for text in result["readings"]),
+        *result["notes"],
+    ]
+
+
+def _unchecked(claims: dict) -> set[str]:
+    return {line.removeprefix("not checked: ") for line in claims["ear_status_details"] if line.startswith("not checked: ")}
+
+
+def test_a_check_that_did_not_run_is_named_and_one_that_ran_is_not(tmp_path, keypair, jwk_path, verifier):
+    """--previous and --chain are optional. A signed result that kept quiet
+    about them would let a reader believe that both checks were made."""
+    from grasp.merkle import leaf_hash
+
+    _, previous = _write_endorsement(tmp_path, "previous", _current_doc(), keypair[0], KID)
+    row = json.dumps({"i": 0})
+    doc = _current_doc(
+        sequence_number=2, supersedes=[_digest_entry(hashlib.sha256(previous.read_bytes()).digest(), COSE)],
+    )
+    doc["components"][0]["reference_measurements"] = [
+        _digest_entry(leaf_hash(row.encode()), COSE, measurement_source="runtime_record_root"),
+    ]
+    chain = _write_chain(tmp_path, "chain.jsonl", [row])
+    rollback, replay = ["--previous", str(previous)], ["--chain", str(chain), "--prefixes", "1"]
+    optional = {"rollback", "runtime_record_roots"}
+    for extra, open_checks in [
+        ([], optional), (rollback, {"runtime_record_roots"}), (replay, {"rollback"}), (rollback + replay, set()),
+    ]:
+        result, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc, *extra)
+        assert code == 0, result["reasons"]
+        assert _unchecked(claims) & optional == open_checks, extra
+        assert set(result["not_checked"]) <= _unchecked(claims)
+
+
+def test_an_endorsement_that_names_no_root_has_no_replay_to_miss(tmp_path, keypair, jwk_path, verifier):
+    _, claims, _, _ = _sign_result(tmp_path, keypair, jwk_path, verifier, _current_doc())
+    assert "runtime_record_roots" not in _unchecked(claims)
 
 
 def test_every_component_and_submodule_is_named_by_a_pointer_into_the_endorsement(tmp_path, keypair, jwk_path, verifier):
@@ -340,6 +378,21 @@ def test_the_own_key_is_refused_even_when_the_key_set_does_not_name_it(tmp_path,
     empty.write_text('{"keys": []}', encoding="utf-8")
     assert "signed the endorsement" in _refused(
         str(json_path), str(jws_path), "--jwks", str(empty), "--sign-with", str(own),
+    )
+
+
+@pytest.mark.parametrize("padding", ["", "="], ids=["plain", "padded"])
+def test_the_own_key_is_refused_even_when_the_signature_is_broken(tmp_path, keypair, padding):
+    """The signature no longer shows whose key it was, and the JWK still does.
+    Without this, a Claimant could sign a refusal of its own endorsement."""
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _current_doc(), keypair[0], KID)
+    head, body, signature = jws_path.read_text(encoding="utf-8").split(".")
+    jws_path.write_text(f"{head}.{body}.{'B' if signature[0] == 'A' else 'A'}{signature[1:]}", encoding="utf-8")
+    jwk = tmp_path / "own.jwk.json"
+    jwk.write_text(json.dumps({**keypair[1], "x": keypair[1]["x"] + padding}), encoding="utf-8")
+    own = _write_pem(tmp_path, "claimant.pem", keypair[0])
+    assert "signed the endorsement" in _refused(
+        str(json_path), str(jws_path), "--jwk", str(jwk), "--sign-with", str(own),
     )
 
 
