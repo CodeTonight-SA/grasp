@@ -224,7 +224,7 @@ def test_superseded_sequence_4_without_a_chain_is_all_declared():
     assert {
         b for c in result["components"] for b in c["verification_basis_by_dimension"].values()
     } == {"self_asserted"}
-    assert result["tool_version"] == "0.3.0"
+    assert result["tool_version"] == "0.4.0"
     assert "anchor_proofs" in result["not_checked"]
     reads = {c["component_identifier"]: c["tier_dimensions"] for c in result["components"]}
     assert reads["urn:codetonight:component:grasp-engine"] == []

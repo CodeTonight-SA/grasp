@@ -87,13 +87,28 @@ the whole component from the replay alone. Todd Kirton's reproduction on the
 RATS list (9 December 2026) showed that an L5 derived from a declared rigor
 then read as mechanically verified.
 
+Signed result. --sign-with KEY also signs the appraisal, as the Verifier of
+RATS does (RFC 9334), with the key of whoever runs this tool. The appraisal
+then holds ``signed_result``: a compact JWS whose claims are an EAT
+Attestation Result (draft-ietf-rats-ear-07) with the TMIF extension of
+section 4.4, and the public JWK that verifies it. Its status is
+``incomplete`` on a pass, because NOT_CHECKED stays unchecked, and
+``contraindicated`` on a fail. It never says ``affirming``. The two mandatory
+booleans of section 4.4 are always false: this tool attests no node. It
+carries no effective_guardrail_tier, because 5.1 item 3 may cap that tier at
+L0 and whether it does here is an open question with the draft's authors. The
+key that signed the endorsement is refused, because one party speaking twice
+is not a second opinion. That check compares keys, not their owners.
+
 Usage:
   grasp-tmif-evaluate ENDORSEMENT JWS (--jwk FILE | --jwks URL-or-FILE)
-      [--previous JWS] [--chain PATH-or-URL --prefixes N,N] [--now RFC3339]
-      [--accept-revision-00-forms]
+      [--previous JWS] [--chain PATH-or-URL --prefixes N,N]
+      [--now RFC3339] [--accept-revision-00-forms] [--sign-with PEM-FILE]
 
 ENDORSEMENT and JWS are each a local path or an https:// URL. Prints one JSON
 appraisal to stdout. Exit 0 on pass, 1 on fail, 2 on a usage or input error.
+--sign-with takes neither --now nor --accept-revision-00-forms: a signed
+result carries the real time and follows revision 01.
 """
 
 from __future__ import annotations
@@ -109,8 +124,9 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 # transparency-vector-map (draft-laurie-rats-tmif-01 section 4.2.2, and the
 # levels of section 3.1): dimension -> highest valid code.
@@ -125,7 +141,8 @@ TIER_NAMES = ["L0", "L1a", "L1b", "L2", "L3", "L4", "L5"]  # Table 1, codes 0 to
 # Table 2 (3.2), codes 0 to 3: None, Anchored Root, Deterministic Replay,
 # Formally Verified Replay.
 REPLAY_TIER_NAMES = ["none", "anchored_root", "deterministic_replay", "formally_verified_replay"]
-TOOL_VERSION = "0.3.0"  # this tool's own number, separate from the package version
+TOOL_NAME = "grasp-tmif-evaluate"
+TOOL_VERSION = "0.4.0"  # this tool's own number, separate from the package version
 DRAFT = "draft-laurie-rats-tmif-01"
 DIMENSIONS = tuple(VECTOR_MAX)
 DETERMINISTIC_REPLAY = 3  # the refval_reproducibility code for deterministic_replay (3.1)
@@ -1165,7 +1182,7 @@ def appraise(
                 comp_out["verification_basis_by_dimension"] = {dim: NOT_APPRAISED for dim in DIMENSIONS}
 
     return {
-        "tool": "grasp-tmif-evaluate",
+        "tool": TOOL_NAME,
         "tool_version": TOOL_VERSION,
         "draft": DRAFT,
         "tmif_version": endorsement.get("tmif_version"),
@@ -1190,6 +1207,154 @@ def appraise(
         "verdict": "pass" if not reasons else "fail",
         "reasons": reasons,
     }
+
+
+# ---------------------------------------------------------------------------
+# The signed result: an EAT Attestation Result (EAR) with the TMIF extension
+# ---------------------------------------------------------------------------
+
+EAR_PROFILE = "tag:ietf.org,2026:rats/ear#07"  # draft-ietf-rats-ear-07 section 3
+EAT_JWT_TYPE = "eat+jwt"  # the media type of RFC 9782, without "application/"
+VERIFIER_DEVELOPER = "https://codetonight.co.za"  # who is responsible for this build (AR4SI 3.3)
+# Names the appraised endorsement. A collision-resistant claim name, as
+# section 4.1 of the EAR draft recommends for a claim it does not define.
+ENDORSEMENT_CLAIM = "https://codetonight.co.za/grasp/appraised-endorsement"
+COSE_SHA_256 = -16
+# The AR4SI tier (2.3.2) a verdict gets. A pass is not affirming, because
+# NOT_CHECKED stays unchecked: the appraisal could not be completed.
+STATUS_OF_VERDICT = {"pass": "incomplete", "fail": "contraindicated"}
+# EAR 3.2 requires an AR4SI trustworthiness vector. This tool appraises no
+# Attester, so every claim in it reads 0, no claim being made (AR4SI 2.3.2).
+NO_ASSERTION = dict.fromkeys((
+    "instance-identity", "configuration", "executables", "file-system",
+    "hardware", "runtime-opaque", "storage-opaque", "sourced-data",
+), 0)
+# What stands in for a component when nothing in the document is established.
+NOTHING_ESTABLISHED = {
+    "transparency_vector": dict.fromkeys(DIMENSIONS, 0),
+    "verification_basis": NOT_APPRAISED,
+    "verification_basis_by_dimension": dict.fromkeys(DIMENSIONS, NOT_APPRAISED),
+    "record_replay_tier": 0,
+}
+
+
+def load_signing_key(source: str) -> Ed25519PrivateKey:
+    """The Verifier's own key, from a local unencrypted PEM file such as
+    ``openssl genpkey -algorithm ed25519`` writes. An error names the file
+    and never its content."""
+    try:
+        key = load_pem_private_key(Path(source).read_bytes(), password=None)
+    except OSError as exc:
+        raise InputError(f"could not read the signing key {source}: {exc.strerror}") from exc
+    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
+        raise InputError(f"{source} is not an unencrypted PEM private key") from exc
+    if not isinstance(key, Ed25519PrivateKey):
+        raise InputError(f"{source} does not hold an Ed25519 key")
+    return key
+
+
+def refuse_own_endorsement(key: Ed25519PrivateKey, header_b64: str, payload_b64: str, sig_b64: str) -> None:
+    """Reads the endorsement's signature itself, so it holds whatever the JWK
+    or the JWK Set says. It compares keys, not owners: another key of the
+    same party passes, and only the Relying Party can judge that."""
+    try:
+        key.public_key().verify(_b64url_decode(sig_b64), f"{header_b64}.{payload_b64}".encode("ascii"))
+    except (InvalidSignature, ValueError):
+        return
+    raise InputError(
+        "the --sign-with key also signed the endorsement, so the result would be the same party speaking twice"
+    )
+
+
+def verifier_jwk(public_key: Ed25519PublicKey) -> dict:
+    """The public JWK (RFC 8037). Its kid is the RFC 7638 thumbprint, so the
+    key needs no name and two keys never share one."""
+    x = _b64url_text(public_key.public_bytes_raw())
+    members = json.dumps({"crv": "Ed25519", "kty": "OKP", "x": x}, separators=(",", ":"))
+    kid = _b64url_text(hashlib.sha256(members.encode("ascii")).digest())
+    return {"kty": "OKP", "crv": "Ed25519", "x": x, "kid": kid, "use": "sig", "alg": "EdDSA"}
+
+
+def pointed_results(components_out: list[dict], parent: str = "/components"):
+    """Every component and submodule result with the JSON Pointer (RFC 6901)
+    of its entry in the endorsement."""
+    for index, result in enumerate(components_out):
+        pointer = f"{parent}/{index}"
+        yield pointer, result
+        yield from pointed_results(result.get("submodules") or [], f"{pointer}/submodules")
+
+
+def ear_entry(status: str, component: dict) -> dict:
+    """One submods entry (EAR 3.2) with the TMIF extension (4.4). The vector
+    is the declared one; the basis says what each value of it rests on."""
+    vector = component["transparency_vector"]
+    tmif = {
+        "foundational_tcb_transparent": False,
+        "all_tcb_nodes_attested": False,
+        "effective_guardrail_vector": {dim: vector[dim] for dim in DIMENSIONS},
+        "verification_basis": component["verification_basis"],
+        "verification_basis_by_dimension": component["verification_basis_by_dimension"],
+        "record_replay_tier": component["record_replay_tier"],
+    }
+    if "component_identifier" in component:  # an unattested node MUST be listed (5.1 item 3)
+        tmif["unattested_or_opaque_components"] = [component["component_identifier"]]
+    if component.get("record_bundle_redacted") is not None:  # passed through (3.1.1)
+        tmif["record_bundle_redacted"] = component["record_bundle_redacted"]
+    return {"ear_status": status, "ear_trustworthiness_vector": NO_ASSERTION, "ear_tmif_appraisal": tmif}
+
+
+def ear_submods(result: dict) -> dict:
+    """Each label is a JSON Pointer into the endorsement, so no label can
+    clash and none is taken from the document's text. A failed appraisal
+    establishes nothing (3.3), so its one entry is for the whole document,
+    whose pointer is "". An endorsement without components gets the same
+    entry, because EAR requires at least one."""
+    status = STATUS_OF_VERDICT[result["verdict"]]
+    components = result["components"] if result["verdict"] == "pass" else []
+    entries = {pointer: ear_entry(status, component) for pointer, component in pointed_results(components)}
+    return entries or {"": ear_entry(status, NOTHING_ESTABLISHED)}
+
+
+def ear_claims(result: dict, jws_bytes: bytes, now: datetime) -> dict:
+    """The claims to sign. The endorsement is named by the SHA-256 of its JWS
+    file, the rule ``supersedes`` follows (4.3.1). A pass expires with the
+    endorsement. A refusal authorises nothing, so it does not expire."""
+    passed = result["verdict"] == "pass"
+    limits = [f"not checked: {item}" for item in result["not_checked"]] + result["notes"]
+    claims = {
+        "eat_profile": EAR_PROFILE,
+        "iat": int(now.timestamp()),
+        "ear_verifier_id": {"developer": VERIFIER_DEVELOPER, "build": f"{TOOL_NAME} {TOOL_VERSION}"},
+        "ear_status": STATUS_OF_VERDICT[result["verdict"]],
+        "ear_status_details": limits if passed else result["reasons"],
+        "submods": ear_submods(result),
+        ENDORSEMENT_CLAIM: {"alg": COSE_SHA_256, "val": _b64url_text(hashlib.sha256(jws_bytes).digest())},
+    }
+    if passed:
+        claims["exp"] = int(_parse_rfc3339(result["freshness"]["valid_until"]).timestamp())
+    return claims
+
+
+def sign_claims(claims: dict, key: Ed25519PrivateKey) -> dict:
+    """A compact JWS (RFC 7515) over ``claims``, and the public key for it."""
+    jwk = verifier_jwk(key.public_key())
+    header = {"alg": "EdDSA", "kid": jwk["kid"], "typ": EAT_JWT_TYPE}
+    signing_input = ".".join(
+        _b64url_text(json.dumps(part, separators=(",", ":")).encode("ascii")) for part in (header, claims)
+    )
+    return {"jws": f"{signing_input}.{_b64url_text(key.sign(signing_input.encode('ascii')))}", "verifier_key": jwk}
+
+
+def _check_signing_mode(args: argparse.Namespace) -> None:
+    given = [
+        switch for switch, value in (("--now", args.now), (ACCEPT_REVISION_00_SWITCH, args.accept_revision_00_forms))
+        if value
+    ]
+    if args.sign_with and given:
+        raise InputError(
+            f"--sign-with cannot be used with {' or '.join(given)}: a signed result carries the real time "
+            "and follows revision 01"
+        )
 
 
 def _parse_prefixes(chain_arg: str | None, prefixes_arg: str | None) -> list[int]:
@@ -1225,12 +1390,18 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         help="also read revision 00's two forms, a text alg with a hex val and a hyphenated role, "
              "and say so in the output; by default they fail",
     )
+    parser.add_argument(
+        "--sign-with", metavar="PEM-FILE",
+        help="also sign the result with this Ed25519 private key, your own as the Verifier; "
+             "the key that signed the endorsement is refused",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
+        _check_signing_mode(args)
         now = _parse_rfc3339(args.now) if args.now else datetime.now(timezone.utc)
         prefixes = _parse_prefixes(args.chain, args.prefixes)
 
@@ -1239,11 +1410,15 @@ def main(argv: list[str] | None = None) -> int:
         if not isinstance(endorsement, dict):
             raise InputError("the endorsement document is not a JSON object")
 
-        jws_text = _load_bytes(args.jws).decode("utf-8")
-        header_b64, payload_b64, sig_b64 = _split_jws(jws_text)
+        jws_bytes = _load_bytes(args.jws)
+        header_b64, payload_b64, sig_b64 = _split_jws(jws_bytes.decode("utf-8"))
         header = json.loads(_b64url_decode(header_b64))
         if not isinstance(header, dict):
             raise InputError("the JWS header is not a JSON object")
+
+        signing_key = load_signing_key(args.sign_with) if args.sign_with else None
+        if signing_key:
+            refuse_own_endorsement(signing_key, header_b64, payload_b64, sig_b64)
 
         key_candidate, key_location, key_mode = _select_key(args.jwk, args.jwks, header.get("kid"))
 
@@ -1277,6 +1452,8 @@ def main(argv: list[str] | None = None) -> int:
         now=now,
         accept_revision_00_forms=args.accept_revision_00_forms,
     )
+    if signing_key:
+        result["signed_result"] = sign_claims(ear_claims(result, jws_bytes, now), signing_key)
     print(json.dumps(result, indent=2))
     return 0 if result["verdict"] == "pass" else 1
 
