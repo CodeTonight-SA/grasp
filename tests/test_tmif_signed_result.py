@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,6 +37,7 @@ from test_tmif_evaluate import (  # noqa: F401 (keypair and jwk_path are fixture
     COSE,
     KID,
     REAL_JWK,
+    ROOT,
     _appraise,
     _b64url,
     _b64url_decode,
@@ -283,6 +287,12 @@ def test_only_a_declared_redaction_is_passed_on(tmp_path, keypair, jwk_path, ver
     _, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
     assert code == 0
     assert claims["submods"]["/components/0"]["ear_tmif_appraisal"].get("record_bundle_redacted") is signed
+    # A refusal carries the same caveat.
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+    doc.update(issued_at=_rfc3339(past - timedelta(days=1)), valid_until=_rfc3339(past))
+    _, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
+    assert code == 1
+    assert claims["submods"][""]["ear_tmif_appraisal"].get("record_bundle_redacted") is signed
 
 
 def test_a_check_that_did_not_run_is_named_and_one_that_ran_is_not(tmp_path, keypair, jwk_path, verifier):
@@ -325,8 +335,10 @@ def test_every_component_and_submodule_is_named_by_a_pointer_into_the_endorsemen
     assert code == 0, result["reasons"]
     assert set(claims["submods"]) == {"/components/0", "/components/0/submodules/0", "/components/1"}
     for pointer, entry in claims["submods"].items():
-        named = _resolve(doc, pointer)["component_identifier"]
-        assert entry["ear_tmif_appraisal"]["unattested_or_opaque_components"] == [named]
+        node = _resolve(doc, pointer)
+        # Section 5.1 item 3 counts every recursive submodule as a node, so an entry lists those below it too.
+        below = [inner["component_identifier"] for inner in node.get("submodules", [])]
+        assert entry["ear_tmif_appraisal"]["unattested_or_opaque_components"] == [node["component_identifier"], *below]
 
 
 # ---------------------------------------------------------------------------
@@ -348,6 +360,8 @@ def _assert_refusal(result: dict, claims: dict) -> None:
     assert entry["ear_status"] == "incomplete"
     tmif = entry["ear_tmif_appraisal"]
     assert tmif["verification_basis"] == "not_appraised"
+    assert set(tmif["verification_basis_by_dimension"].values()) == {"not_appraised"}
+    assert set(entry["ear_trustworthiness_vector"].values()) == {0}
     assert set(tmif["effective_guardrail_vector"].values()) == {0}
     assert tmif["all_tcb_nodes_attested"] is False
     assert tmif["foundational_tcb_transparent"] is False
@@ -439,14 +453,75 @@ def test_an_odd_component_list_still_gives_a_well_formed_result(tmp_path, keypai
         _assert_refusal(result, claims)
 
 
-def test_text_that_is_not_valid_unicode_can_still_be_signed(tmp_path, keypair, jwk_path, verifier):
-    """JSON allows a lone surrogate, and UTF-8 does not."""
+def test_text_that_is_not_unicode_fails_and_the_refusal_is_still_plain_json(tmp_path, keypair, jwk_path, verifier):
+    """Figure 3 types an identifier as tstr, and a tstr is valid UTF-8. JSON can
+    smuggle in a lone surrogate, and a strict parser then rejects the whole
+    token, so a Claimant could make a result that some readers cannot open."""
     doc = _current_doc()
     doc["components"][0]["component_identifier"] = "urn:test:\ud800"
-    _, claims, _, _ = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
-    assert claims["submods"]["/components/0"]["ear_tmif_appraisal"]["unattested_or_opaque_components"] == [
-        "urn:test:\ud800",
-    ]
+    result, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
+    assert code == 1
+    assert any("component_identifier is not valid Unicode text" in reason for reason in result["reasons"])
+    assert claims["submods"][""]["ear_tmif_appraisal"]["verification_basis"] == "not_appraised"
+    body = _b64url_decode(result["signed_result"]["jws"].split(".")[1]).decode("utf-8")
+    assert not re.search(r"\\u[dD][89a-fA-F]", body), "an escaped surrogate is left in the token"
+
+
+def test_the_thumbprint_names_the_selected_key_of_a_set(tmp_path, keypair, jwk_path, verifier):
+    other = Ed25519PrivateKey.generate().public_key()
+    other_x = _b64url(other.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+    jwks = tmp_path / "jwks.json"
+    jwks.write_text(json.dumps({"keys": [{**keypair[1], "kid": "another", "x": other_x}, keypair[1]]}), encoding="utf-8")
+    _, alone, _, _ = _sign_result(tmp_path, keypair, jwk_path, verifier, _current_doc())
+    json_path, jws_path = tmp_path / "doc.json", tmp_path / "doc.jws"
+    result, code = _appraise(str(json_path), str(jws_path), "--jwks", str(jwks), "--sign-with", str(verifier[1]))
+    _, of_set = _open(result["signed_result"]["jws"], result["signed_result"]["verifier_key"])
+    assert code == 0
+    assert of_set[APPRAISAL_CLAIM] == alone[APPRAISAL_CLAIM]
+
+
+# ---------------------------------------------------------------------------
+# The check that docs/tmif.md gives to a reader
+# ---------------------------------------------------------------------------
+
+def _run_page_check(folder: Path) -> subprocess.CompletedProcess:
+    page = (ROOT / "docs" / "tmif.md").read_text(encoding="utf-8")
+    section = page.split("## Sign the result\n")[1].split("\n## ")[0]
+    (code,) = re.findall(r"```python\n(.*?)```", section, re.S)
+    return subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True, timeout=60)
+
+
+def test_the_page_s_own_check_accepts_a_good_result_and_refuses_each_bad_one(tmp_path, keypair, jwk_path, verifier):
+    result, claims, jws_path, _ = _sign_result(tmp_path, keypair, jwk_path, verifier, _current_doc())
+    folder = tmp_path / "reader"
+    (folder / "docs" / "tmif").mkdir(parents=True)
+    endorsement = folder / "docs" / "tmif" / "grasp-tmif-claimant.jws"
+
+    def lay_out(claims: dict, key: Ed25519PrivateKey, jws: bytes = jws_path.read_bytes()) -> None:
+        signed = _load_tool().sign_claims(claims, key)
+        (folder / "result.jwt").write_text(signed["jws"], encoding="utf-8")
+        (folder / "verifier.jwk.json").write_text(json.dumps(signed["verifier_key"]), encoding="utf-8")
+        endorsement.write_bytes(jws)
+
+    lay_out(claims, verifier[0])
+    good = _run_page_check(folder)
+    assert good.returncode == 0, good.stderr
+    assert "/components/0 self_asserted" in good.stdout
+
+    bad = {
+        "expired": ({**claims, "exp": int(time.time()) - 1}, verifier[0]),
+        "says more": ({**claims, "ear_status": "affirming"}, verifier[0]),
+        "speaking twice": (claims, keypair[0]),
+        "another document": (claims, verifier[0], b"another document"),
+    }
+    for why, case in bad.items():
+        lay_out(*case)
+        refused = _run_page_check(folder)
+        assert refused.returncode != 0 and why in refused.stderr, (why, refused.stderr)
+
+    lay_out(claims, verifier[0])
+    (folder / "verifier.jwk.json").write_text(json.dumps(keypair[1]), encoding="utf-8")
+    assert "InvalidSignature" in _run_page_check(folder).stderr
 
 
 # ---------------------------------------------------------------------------

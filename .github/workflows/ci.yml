@@ -50,6 +50,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e ".[pqc]" pytest
+          python -c "import cryptography"  # without it those tests skip, and a skip is not a pass
 
       - name: Run conformance tests
         run: python -m pytest tests -q -rs

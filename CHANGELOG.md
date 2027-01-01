@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tools/grasp-tmif-evaluate` fails an identifier or a version that is not
+  valid Unicode text.** JSON can carry a lone surrogate, and the `tstr` of §4.3
+  cannot. Such a document passed before.
+
 - **The README and the threat model no longer say that a GRASP record proves
   its root lies outside the AI's control.** `grasp.idr_forest` admits a root
   id by its prefix (`ci:`, `human:`, `council:`, `hypo:`), which is a check of
@@ -98,7 +102,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   running system. A pass expires with the endorsement, and a failed appraisal
   reads `not_appraised`. The key that signed the endorsement is refused, and
   nothing is signed about an endorsement whose signature does not verify.
-  Without the option only `tool_version` changes in the output. [How to sign a result and
+  [How to sign a result and
   check one](docs/tmif.md#sign-the-result).
 
 - **`tools/grasp-amep-verdict-check` (Apache-2.0) and

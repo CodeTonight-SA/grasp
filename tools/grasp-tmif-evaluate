@@ -503,11 +503,18 @@ def verify_signature(
 
 def text_field_reasons(prefix: str, node: dict, fields: tuple[str, ...]) -> list[str]:
     """A present field that Figure 3 (section 4.3) types as tstr or
-    uri-or-urn must be a JSON string. An empty string is a string."""
-    return [
-        f"{prefix}{field} {node[field]!r} is not a string (section 4.3, Figure 3)"
-        for field in fields if field in node and not isinstance(node[field], str)
-    ]
+    uri-or-urn must be a JSON string. An empty string is a string. A lone
+    surrogate, which JSON can carry and UTF-8 cannot, makes it no tstr."""
+    reasons: list[str] = []
+    for field in fields:
+        if field not in node:
+            continue
+        value = node[field]
+        if not isinstance(value, str):
+            reasons.append(f"{prefix}{field} {value!r} is not a string (section 4.3, Figure 3)")
+        elif value != value.encode("utf-8", "replace").decode("utf-8"):
+            reasons.append(f"{prefix}{field} is not valid Unicode text (section 4.3, Figure 3)")
+    return reasons
 
 
 def check_top_fields(endorsement: dict) -> list[str]:
@@ -1301,9 +1308,9 @@ def pointed_results(components_out: list[dict], parent: str = "/components"):
 def ear_entry(component: dict, nodes: list[str]) -> dict:
     """One submods entry (EAR 3.2) with the TMIF extension (4.4). The vector
     is the declared one; the basis says what each value of it rests on.
-    ``nodes`` are the components the entry covers. None is attested, so all
-    MUST be listed (5.1 item 3). The entry names no eat_profile, because TMIF
-    defines none for its extension."""
+    ``nodes`` are the component and every submodule below it. None is
+    attested, so all MUST be listed (5.1 item 3). The entry names no
+    eat_profile, because TMIF defines none for its extension."""
     vector = component["transparency_vector"]
     tmif = {
         "foundational_tcb_transparent": False,
@@ -1326,11 +1333,15 @@ def ear_submods(result: dict) -> dict:
     establishes nothing (3.3), so its one entry is for the whole document,
     whose pointer is "". An endorsement without components gets the same
     entry, because EAR requires at least one."""
-    found = dict(pointed_results(result["components"]))
-    if found and result["verdict"] == "pass":
-        return {pointer: ear_entry(entry, [entry["component_identifier"]]) for pointer, entry in found.items()}
-    names = [entry["component_identifier"] for entry in found.values()]
-    return {"": ear_entry(NOTHING_ESTABLISHED, [name for name in names if isinstance(name, str)])}
+    def names(nodes: list[dict]) -> list[str]:
+        found = [node["component_identifier"] for node in walk_results(nodes)]
+        return [name for name in found if isinstance(name, str)]
+
+    components = result["components"]
+    if components and result["verdict"] == "pass":
+        return {pointer: ear_entry(entry, names([entry])) for pointer, entry in pointed_results(components)}
+    redacted = any(node.get("record_bundle_redacted") is True for node in walk_results(components))
+    return {"": ear_entry({**NOTHING_ESTABLISHED, "record_bundle_redacted": redacted}, names(components))}
 
 
 def open_checks(result: dict) -> list[str]:
@@ -1372,11 +1383,14 @@ def ear_claims(result: dict, subject: dict, now: datetime) -> dict:
 
 
 def sign_claims(claims: dict, key: Ed25519PrivateKey) -> dict:
-    """A compact JWS (RFC 7515) over ``claims``, and the public key for it."""
+    """A compact JWS (RFC 7515) over ``claims``, and the public key for it.
+    A reason can quote a lone surrogate from the document. It becomes "?", so
+    that every JSON parser can open the result."""
     jwk = verifier_jwk(key.public_key())
     header = {"alg": "EdDSA", "kid": jwk["kid"], "typ": EAT_JWT_TYPE}
     signing_input = ".".join(
-        _b64url_text(json.dumps(part, separators=(",", ":")).encode("ascii")) for part in (header, claims)
+        _b64url_text(json.dumps(part, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "replace"))
+        for part in (header, claims)
     )
     return {"jws": f"{signing_input}.{_b64url_text(key.sign(signing_input.encode('ascii')))}", "verifier_key": jwk}
 

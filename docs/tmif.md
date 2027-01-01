@@ -235,6 +235,7 @@ with the TMIF extension of §4.4. It says:
 | `ear_status_details` | The same for people: the reasons for a failure, what was not checked, the two readings of the draft that the result depends on, and every note |
 | `effective_guardrail_vector` | The vector that the Claimant declared. `verification_basis_by_dimension` says which of its values were re-derived |
 | `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay. After a failed appraisal it is `not_appraised` |
+| `unattested_or_opaque_components` | The component and every submodule below it, because this tool attests none (§5.1 item 3) |
 | `record_bundle_redacted` | Only present when the Claimant declares a redaction (§3.1.1). Its absence proves nothing, because the tool does not look for redactions |
 | `all_tcb_nodes_attested`, `foundational_tcb_transparent` | Always `false`. §4.4 makes both mandatory, and this tool attests no node |
 | `exp` | The endorsement's own `valid_until`. A failed appraisal has no `exp`: it says what was true at `iat`, and nothing more |
@@ -248,7 +249,9 @@ Nothing is signed about an endorsement whose own signature does not verify.
 Such a document is nobody's claim, so there is nobody to answer.
 `signed_result` is then `null`, and a note says why.
 
-To check a result you need the Verifier's key and no GRASP code:
+A reader needs no GRASP code to check a result. They need the Verifier's key,
+fetched from the place where the Verifier publishes it, and never taken from
+the result:
 
 ```python
 import base64, hashlib, json, time
@@ -256,18 +259,21 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 unb64 = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 head, body, signature = open("result.jwt").read().strip().split(".")
-jwk = json.load(open("verifier.jwk.json"))  # from the Verifier, not from the result
+jwk = json.load(open("verifier.jwk.json"))  # fetched from the Verifier's own site
 Ed25519PublicKey.from_public_bytes(unb64(jwk["x"])).verify(unb64(signature), f"{head}.{body}".encode())
 
 claims = json.loads(unb64(body))
-assert time.time() < claims.get("exp", float("inf")), "this result has expired"
 about = claims["https://codetonight.co.za/grasp/tmif-appraisal"]
 endorsement = open("docs/tmif/grasp-tmif-claimant.jws", "rb").read()
+signer = hashlib.sha256(f'{{"crv":"Ed25519","kty":"OKP","x":"{jwk["x"]}"}}'.encode()).digest()
+assert time.time() < claims.get("exp", float("inf")), "expired"
+assert claims["ear_status"] == "incomplete", "says more than this tool can know"
 assert unb64(about["endorsement"]["val"]) == hashlib.sha256(endorsement).digest(), "about another document"
-print("result signed by ", jwk["kid"])
-print("claims signed by ", about["endorsement_key_thumbprint"])
+assert unb64(about["endorsement_key_thumbprint"]) != signer, "one party speaking twice"
+
+print("not checked:", ", ".join(about["not_checked"]))
 for pointer, entry in claims["submods"].items():
-    print(pointer, entry["ear_status"], entry["ear_tmif_appraisal"]["verification_basis"])
+    print(pointer, entry["ear_tmif_appraisal"]["verification_basis"])
 ```
 
 What a signed result does not say:
