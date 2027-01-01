@@ -58,7 +58,7 @@ AR4SI_CLAIMS = {
 # The claims each map may hold: EAR-07 figures 1 and 2, TMIF-01 figure 4.
 EAR_MANDATORY = {"eat_profile", "iat", "ear_verifier_id", "submods"}
 EAR_ALLOWED = EAR_MANDATORY | {"ear_status", "ear_status_details", "exp", ENDORSEMENT_CLAIM}
-APPRAISAL_ALLOWED = {"ear_status", "ear_trustworthiness_vector", "ear_tmif_appraisal"}
+APPRAISAL_CLAIMS = {"ear_status", "ear_trustworthiness_vector", "ear_tmif_appraisal"}  # each entry holds all three
 TMIF_MANDATORY = {"foundational_tcb_transparent", "all_tcb_nodes_attested", "effective_guardrail_vector"}
 TMIF_ALLOWED = TMIF_MANDATORY | {
     "unattested_or_opaque_components", "verification_basis", "record_replay_tier",
@@ -125,12 +125,14 @@ def _shape_faults(claims: dict) -> list[str]:
     if not claims.get("submods"):
         faults.append("submods has no entry")
     for label, entry in claims.get("submods", {}).items():
-        faults += [f"{label}: unknown claim {name}" for name in entry.keys() - APPRAISAL_ALLOWED]
+        faults += [f"{label}: missing or unknown claim {name}" for name in entry.keys() ^ APPRAISAL_CLAIMS]
         if set(entry["ear_trustworthiness_vector"]) != AR4SI_CLAIMS:
             faults.append(f"{label}: not the eight AR4SI claims")
         tmif = entry["ear_tmif_appraisal"]
         faults += [f"{label}: missing {name}" for name in TMIF_MANDATORY - tmif.keys()]
         faults += [f"{label}: unknown TMIF claim {name}" for name in tmif.keys() - TMIF_ALLOWED]
+        if not all(isinstance(node, str) for node in tmif.get("unattested_or_opaque_components", [])):
+            faults.append(f"{label}: a listed node is not text")
         if set(tmif["effective_guardrail_vector"]) != DIMENSIONS:
             faults.append(f"{label}: not the five vector dimensions")
     return faults
@@ -304,7 +306,10 @@ def test_every_component_and_submodule_is_named_by_a_pointer_into_the_endorsemen
 def _assert_refusal(result: dict, claims: dict) -> None:
     assert _shape_faults(claims) == []
     assert claims["ear_status"] == "contraindicated"
-    assert claims["ear_status_details"] == result["reasons"]
+    reasons = result["reasons"]
+    assert claims["ear_status_details"][:len(reasons)] == reasons
+    # Without the limits, a reader could take every check that gives no reason as made and passed.
+    assert set(result["not_checked"]) <= _unchecked(claims)
     assert "exp" not in claims, "a refusal authorises nothing, so nothing in it expires"
     assert list(claims["submods"]) == [""], "the JSON Pointer of the whole document"
     entry = claims["submods"][""]
@@ -319,9 +324,51 @@ def _assert_refusal(result: dict, claims: dict) -> None:
 def test_an_expired_endorsement_gets_a_signed_refusal(tmp_path, keypair, jwk_path, verifier):
     now = datetime.now(timezone.utc)
     doc = _current_doc(issued_at=_rfc3339(now - timedelta(days=2)), valid_until=_rfc3339(now - timedelta(days=1)))
+    doc["components"].append({**doc["components"][0], "component_identifier": "urn:test:component:b"})
     result, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
     assert code == 1
     _assert_refusal(result, claims)
+    # Section 5.1 item 3: with all_tcb_nodes_attested false, the unverified nodes MUST be listed.
+    assert claims["submods"][""]["ear_tmif_appraisal"]["unattested_or_opaque_components"] == [
+        "urn:test:component:a", "urn:test:component:b",
+    ]
+
+
+def _break_signature(jws_path: Path) -> None:
+    head, body, signature = jws_path.read_text(encoding="utf-8").split(".")
+    jws_path.write_text(f"{head}.{body}.{'B' if signature[0] == 'A' else 'A'}{signature[1:]}", encoding="utf-8")
+
+
+@pytest.mark.parametrize("signer", ["claimant", "verifier"])
+@pytest.mark.parametrize("trusted", ["claimant", "stranger", "nobody"])
+def test_nothing_is_signed_about_an_endorsement_whose_signature_does_not_verify(
+    tmp_path, keypair, jwk_path, verifier, trusted, signer,
+):
+    """Such a document is nobody's claim, so there is nobody to answer. It is
+    also the only case in which the tool cannot see whose key signed it, so
+    here the Claimant could otherwise sign a result about itself."""
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _current_doc(), keypair[0], KID)
+    _break_signature(jws_path)
+    stranger = Ed25519PrivateKey.generate().public_key()
+    stranger_x = _b64url(stranger.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+    keys = {"claimant": [keypair[1]], "stranger": [{**keypair[1], "x": stranger_x}], "nobody": []}[trusted]
+    jwks = tmp_path / "jwks.json"
+    jwks.write_text(json.dumps({"keys": keys}), encoding="utf-8")
+    key_file = verifier[1] if signer == "verifier" else _write_pem(tmp_path, "claimant.pem", keypair[0])
+    result, code = _appraise(str(json_path), str(jws_path), "--jwks", str(jwks), "--sign-with", str(key_file))
+    assert code == 1
+    assert result["signature"]["verified"] is False
+    assert result["signed_result"] is None
+    assert any(note.startswith("no result was signed") for note in result["notes"])
+
+
+def test_an_intact_endorsement_checked_against_the_wrong_key_is_not_signed_either(tmp_path, keypair, jwk_path, verifier):
+    json_path, jws_path = _write_endorsement(tmp_path, "doc", _current_doc(), Ed25519PrivateKey.generate(), KID)
+    result, code = _appraise(
+        str(json_path), str(jws_path), "--jwk", str(jwk_path), "--sign-with", str(verifier[1]),
+    )
+    assert code == 1
+    assert result["signed_result"] is None
 
 
 @pytest.mark.parametrize("components", ["not a list", [], [None], [{"component_identifier": 7}]],
@@ -378,21 +425,6 @@ def test_the_own_key_is_refused_even_when_the_key_set_does_not_name_it(tmp_path,
     empty.write_text('{"keys": []}', encoding="utf-8")
     assert "signed the endorsement" in _refused(
         str(json_path), str(jws_path), "--jwks", str(empty), "--sign-with", str(own),
-    )
-
-
-@pytest.mark.parametrize("padding", ["", "="], ids=["plain", "padded"])
-def test_the_own_key_is_refused_even_when_the_signature_is_broken(tmp_path, keypair, padding):
-    """The signature no longer shows whose key it was, and the JWK still does.
-    Without this, a Claimant could sign a refusal of its own endorsement."""
-    json_path, jws_path = _write_endorsement(tmp_path, "doc", _current_doc(), keypair[0], KID)
-    head, body, signature = jws_path.read_text(encoding="utf-8").split(".")
-    jws_path.write_text(f"{head}.{body}.{'B' if signature[0] == 'A' else 'A'}{signature[1:]}", encoding="utf-8")
-    jwk = tmp_path / "own.jwk.json"
-    jwk.write_text(json.dumps({**keypair[1], "x": keypair[1]["x"] + padding}), encoding="utf-8")
-    own = _write_pem(tmp_path, "claimant.pem", keypair[0])
-    assert "signed the endorsement" in _refused(
-        str(json_path), str(jws_path), "--jwk", str(jwk), "--sign-with", str(own),
     )
 
 

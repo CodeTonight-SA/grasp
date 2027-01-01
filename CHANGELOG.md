@@ -96,7 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `verification_basis` per component and expires with the endorsement. Its
   status is `incomplete` on a pass and `contraindicated` on a failure, never
   `affirming`, because the tool attests no node and leaves the `not_checked`
-  list unchecked. The key that signed the endorsement is refused. Without the
+  list unchecked. The key that signed the endorsement is refused, and nothing
+  is signed about an endorsement whose signature does not verify. Without the
   option only `tool_version` changes in the output. [How to sign a result and
   check one](docs/tmif.md#sign-the-result).
 

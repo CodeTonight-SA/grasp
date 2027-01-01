@@ -98,7 +98,9 @@ booleans of section 4.4 are always false: this tool attests no node. It
 carries no effective_guardrail_tier, because 5.1 item 3 may cap that tier at
 L0 and whether it does here is an open question with the draft's authors. The
 key that signed the endorsement is refused, because one party speaking twice
-is not a second opinion. That check compares keys, not their owners.
+is not a second opinion. That check compares keys, not their owners. Nothing
+is signed about an endorsement whose own signature does not verify:
+``signed_result`` is then null, and a note says why.
 
 Usage:
   grasp-tmif-evaluate ENDORSEMENT JWS (--jwk FILE | --jwks URL-or-FILE)
@@ -1255,24 +1257,18 @@ def load_signing_key(source: str) -> Ed25519PrivateKey:
     return key
 
 
-def refuse_own_endorsement(
-    key: Ed25519PrivateKey, key_candidate: dict | None, header_b64: str, payload_b64: str, sig_b64: str,
-) -> None:
-    """Asks both the signature and the selected JWK, because a key set may
-    leave the key out and a signature may be broken. It compares keys, not
-    owners: another key of the same party passes, and only the Relying Party
-    can judge that."""
-    public_key = key.public_key()
-    named = str((key_candidate or {}).get("x")).rstrip("=") == verifier_jwk(public_key)["x"]
+def refuse_own_endorsement(key: Ed25519PrivateKey, header_b64: str, payload_b64: str, sig_b64: str) -> None:
+    """Reads the endorsement's signature itself, so it holds whatever the JWK
+    or the JWK Set says. A broken signature shows nobody's key, and then
+    ``signed_result`` signs nothing. This compares keys, not owners: another
+    key of the same party passes, and only the Relying Party can judge that."""
     try:
-        public_key.verify(_b64url_decode(sig_b64), f"{header_b64}.{payload_b64}".encode("ascii"))
-        signed = True
+        key.public_key().verify(_b64url_decode(sig_b64), f"{header_b64}.{payload_b64}".encode("ascii"))
     except (InvalidSignature, ValueError):
-        signed = False
-    if named or signed:
-        raise InputError(
-            "the --sign-with key also signed the endorsement, so the result would be the same party speaking twice"
-        )
+        return
+    raise InputError(
+        "the --sign-with key also signed the endorsement, so the result would be the same party speaking twice"
+    )
 
 
 def verifier_jwk(public_key: Ed25519PublicKey) -> dict:
@@ -1293,10 +1289,12 @@ def pointed_results(components_out: list[dict], parent: str = "/components"):
         yield from pointed_results(result.get("submodules") or [], f"{pointer}/submodules")
 
 
-def ear_entry(status: str, component: dict) -> dict:
+def ear_entry(status: str, component: dict, nodes: list[str]) -> dict:
     """One submods entry (EAR 3.2) with the TMIF extension (4.4). The vector
-    is the declared one; the basis says what each value of it rests on. The
-    entry names no eat_profile, because TMIF defines none for its extension."""
+    is the declared one; the basis says what each value of it rests on.
+    ``nodes`` are the components the entry covers. None is attested, so all
+    MUST be listed (5.1 item 3). The entry names no eat_profile, because TMIF
+    defines none for its extension."""
     vector = component["transparency_vector"]
     tmif = {
         "foundational_tcb_transparent": False,
@@ -1306,8 +1304,8 @@ def ear_entry(status: str, component: dict) -> dict:
         "verification_basis_by_dimension": component["verification_basis_by_dimension"],
         "record_replay_tier": component["record_replay_tier"],
     }
-    if "component_identifier" in component:  # an unattested node MUST be listed (5.1 item 3)
-        tmif["unattested_or_opaque_components"] = [component["component_identifier"]]
+    if nodes:
+        tmif["unattested_or_opaque_components"] = nodes
     if component.get("record_bundle_redacted") is not None:  # passed through (3.1.1)
         tmif["record_bundle_redacted"] = component["record_bundle_redacted"]
     return {"ear_status": status, "ear_trustworthiness_vector": NO_ASSERTION, "ear_tmif_appraisal": tmif}
@@ -1320,9 +1318,11 @@ def ear_submods(result: dict) -> dict:
     whose pointer is "". An endorsement without components gets the same
     entry, because EAR requires at least one."""
     status = STATUS_OF_VERDICT[result["verdict"]]
-    components = result["components"] if result["verdict"] == "pass" else []
-    entries = {pointer: ear_entry(status, component) for pointer, component in pointed_results(components)}
-    return entries or {"": ear_entry(status, NOTHING_ESTABLISHED)}
+    found = dict(pointed_results(result["components"]))
+    if found and result["verdict"] == "pass":
+        return {pointer: ear_entry(status, entry, [entry["component_identifier"]]) for pointer, entry in found.items()}
+    names = [entry["component_identifier"] for entry in found.values()]
+    return {"": ear_entry(status, NOTHING_ESTABLISHED, [name for name in names if isinstance(name, str)])}
 
 
 def open_checks(result: dict) -> list[str]:
@@ -1339,9 +1339,10 @@ def open_checks(result: dict) -> list[str]:
 def ear_claims(result: dict, jws_bytes: bytes, now: datetime) -> dict:
     """The claims to sign. The endorsement is named by the SHA-256 of its JWS
     file, the rule ``supersedes`` follows (4.3.1). A pass expires with the
-    endorsement. A refusal authorises nothing, so it does not expire."""
-    passed = result["verdict"] == "pass"
-    limits = [
+    endorsement. A refusal authorises nothing, so it does not expire. Both
+    carry the limits: a check without a reason was not always made."""
+    details = [
+        *result["reasons"],
         *(f"not checked: {item}" for item in open_checks(result)),
         *(f"reading: {text}" for text in result["readings"]),
         *result["notes"],
@@ -1351,11 +1352,11 @@ def ear_claims(result: dict, jws_bytes: bytes, now: datetime) -> dict:
         "iat": int(now.timestamp()),
         "ear_verifier_id": {"developer": VERIFIER_DEVELOPER, "build": f"{TOOL_NAME} {TOOL_VERSION}"},
         "ear_status": STATUS_OF_VERDICT[result["verdict"]],
-        "ear_status_details": limits if passed else result["reasons"],
+        "ear_status_details": details,
         "submods": ear_submods(result),
         ENDORSEMENT_CLAIM: {"alg": COSE_SHA_256, "val": _b64url_text(hashlib.sha256(jws_bytes).digest())},
     }
-    if passed:
+    if result["verdict"] == "pass":
         claims["exp"] = int(_parse_rfc3339(result["freshness"]["valid_until"]).timestamp())
     return claims
 
@@ -1368,6 +1369,18 @@ def sign_claims(claims: dict, key: Ed25519PrivateKey) -> dict:
         _b64url_text(json.dumps(part, separators=(",", ":")).encode("ascii")) for part in (header, claims)
     )
     return {"jws": f"{signing_input}.{_b64url_text(key.sign(signing_input.encode('ascii')))}", "verifier_key": jwk}
+
+
+def signed_result(result: dict, jws_bytes: bytes, now: datetime, key: Ed25519PrivateKey) -> dict | None:
+    """None, with a note, when the endorsement's own signature does not
+    verify: the document is then nobody's claim, and there is nobody to
+    answer."""
+    if result["signature"]["verified"]:
+        return sign_claims(ear_claims(result, jws_bytes, now), key)
+    result["notes"].append(
+        "no result was signed: the endorsement's signature does not verify, so the document is nobody's claim"
+    )
+    return None
 
 
 def _check_signing_mode(args: argparse.Namespace) -> None:
@@ -1444,7 +1457,7 @@ def main(argv: list[str] | None = None) -> int:
         key_candidate, key_location, key_mode = _select_key(args.jwk, args.jwks, header.get("kid"))
         signing_key = load_signing_key(args.sign_with) if args.sign_with else None
         if signing_key:
-            refuse_own_endorsement(signing_key, key_candidate, header_b64, payload_b64, sig_b64)
+            refuse_own_endorsement(signing_key, header_b64, payload_b64, sig_b64)
 
         previous_doc = previous_digest = None
         if args.previous:
@@ -1477,7 +1490,7 @@ def main(argv: list[str] | None = None) -> int:
         accept_revision_00_forms=args.accept_revision_00_forms,
     )
     if signing_key:
-        result["signed_result"] = sign_claims(ear_claims(result, jws_bytes, now), signing_key)
+        result["signed_result"] = signed_result(result, jws_bytes, now, signing_key)
     print(json.dumps(result, indent=2))
     return 0 if result["verdict"] == "pass" else 1
 
