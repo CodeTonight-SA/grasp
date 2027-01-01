@@ -230,13 +230,14 @@ with the TMIF extension of §4.4. It says:
 
 | Claim | Meaning |
 |---|---|
-| `https://codetonight.co.za/grasp/appraised-endorsement` | Which endorsement the result is about: the SHA-256 of its `.jws` file, the rule `supersedes` follows (§4.3.1) |
-| `ear_status` | `incomplete` when every check passed, because the checks under `not_checked` were not made. `contraindicated` when a check failed. Never `affirming` |
-| `ear_status_details` | The reasons for a failure, then what was not checked, the two readings of the draft that the result depends on, and every note. The rollback check and the chain replay are optional, and each is listed here when it did not run |
+| `https://codetonight.co.za/grasp/tmif-appraisal` | What was appraised. `endorsement` is the SHA-256 of the `.jws` file, the rule `supersedes` follows (§4.3.1). `endorsement_key_thumbprint` names the key that its signature was checked with (RFC 7638). `not_checked` lists every check that was not made, for programs. The rollback check and the chain replay are optional, and each is listed when it did not run |
+| `ear_status` | Always `incomplete`. This tool appraises no running system, so it can call none trustworthy or untrustworthy |
+| `ear_status_details` | The same for people: the reasons for a failure, what was not checked, the two readings of the draft that the result depends on, and every note |
 | `effective_guardrail_vector` | The vector that the Claimant declared. `verification_basis_by_dimension` says which of its values were re-derived |
-| `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay |
+| `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay. After a failed appraisal it is `not_appraised` |
+| `record_bundle_redacted` | Only present when the Claimant declares a redaction (§3.1.1). Its absence proves nothing, because the tool does not look for redactions |
 | `all_tcb_nodes_attested`, `foundational_tcb_transparent` | Always `false`. §4.4 makes both mandatory, and this tool attests no node |
-| `exp` | The endorsement's own `valid_until`. A signed failure has no `exp` |
+| `exp` | The endorsement's own `valid_until`. A failed appraisal has no `exp`: it says what was true at `iat`, and nothing more |
 | `ear_verifier_id` | The software that made the result, and who builds it. It does not say who signed: only the key does |
 
 Each `submods` label is a JSON Pointer (RFC 6901) into the endorsement, such
@@ -250,7 +251,7 @@ Such a document is nobody's claim, so there is nobody to answer.
 To check a result you need the Verifier's key and no GRASP code:
 
 ```python
-import base64, hashlib, json
+import base64, hashlib, json, time
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 unb64 = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
@@ -259,8 +260,12 @@ jwk = json.load(open("verifier.jwk.json"))  # from the Verifier, not from the re
 Ed25519PublicKey.from_public_bytes(unb64(jwk["x"])).verify(unb64(signature), f"{head}.{body}".encode())
 
 claims = json.loads(unb64(body))
-named = claims["https://codetonight.co.za/grasp/appraised-endorsement"]["val"]
-assert unb64(named) == hashlib.sha256(open("docs/tmif/grasp-tmif-claimant.jws", "rb").read()).digest()
+assert time.time() < claims.get("exp", float("inf")), "this result has expired"
+about = claims["https://codetonight.co.za/grasp/tmif-appraisal"]
+endorsement = open("docs/tmif/grasp-tmif-claimant.jws", "rb").read()
+assert unb64(about["endorsement"]["val"]) == hashlib.sha256(endorsement).digest(), "about another document"
+print("result signed by ", jwk["kid"])
+print("claims signed by ", about["endorsement_key_thumbprint"])
 for pointer, entry in claims["submods"].items():
     print(pointer, entry["ear_status"], entry["ear_tmif_appraisal"]["verification_basis"])
 ```
@@ -510,5 +515,6 @@ expires 18 June 2027, as the header of each states. Stale declarations are worse
 reading this after expiry and no refreshed `.jws` exists, treat the
 declaration (not the engine) as lapsed.
 
-A signed result that says `affirming`, or that verifies under the key of the
-endorsement it names, shows that [Sign the result](#sign-the-result) is wrong.
+A signed result with any status but `incomplete`, or one that verifies under
+the key of the endorsement it names, shows that [Sign the
+result](#sign-the-result) is wrong.

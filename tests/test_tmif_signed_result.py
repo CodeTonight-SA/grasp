@@ -47,7 +47,7 @@ from test_tmif_evaluate import (  # noqa: F401 (keypair and jwk_path are fixture
     keypair,
 )
 
-ENDORSEMENT_CLAIM = "https://codetonight.co.za/grasp/appraised-endorsement"
+APPRAISAL_CLAIM = "https://codetonight.co.za/grasp/tmif-appraisal"
 DIMENSIONS = {
     "log_assurance", "artifact_visibility", "disclosure_timing", "refval_reproducibility", "verification_rigor",
 }
@@ -57,7 +57,7 @@ AR4SI_CLAIMS = {
 }
 # The claims each map may hold: EAR-07 figures 1 and 2, TMIF-01 figure 4.
 EAR_MANDATORY = {"eat_profile", "iat", "ear_verifier_id", "submods"}
-EAR_ALLOWED = EAR_MANDATORY | {"ear_status", "ear_status_details", "exp", ENDORSEMENT_CLAIM}
+EAR_ALLOWED = EAR_MANDATORY | {"ear_status", "ear_status_details", "exp", APPRAISAL_CLAIM}
 APPRAISAL_CLAIMS = {"ear_status", "ear_trustworthiness_vector", "ear_tmif_appraisal"}  # each entry holds all three
 TMIF_MANDATORY = {"foundational_tcb_transparent", "all_tcb_nodes_attested", "effective_guardrail_vector"}
 TMIF_ALLOWED = TMIF_MANDATORY | {
@@ -158,9 +158,23 @@ def test_the_result_verifies_under_the_verifiers_key_and_names_the_endorsement(t
 
     assert claims["eat_profile"] == "tag:ietf.org,2026:rats/ear#07"
     assert before <= claims["iat"] <= after
+    about = claims[APPRAISAL_CLAIM]
     # Section 4.3.1 hashes a superseded JWS over its file bytes; the same rule names this one.
-    assert claims[ENDORSEMENT_CLAIM] == {"alg": -16, "val": _b64url(hashlib.sha256(jws_path.read_bytes()).digest())}
+    assert about["endorsement"] == {"alg": -16, "val": _b64url(hashlib.sha256(jws_path.read_bytes()).digest())}
+    # Whose claim it is: the RFC 7638 thumbprint of the key its signature was checked with.
+    members = f'{{"crv":"Ed25519","kty":"OKP","x":"{keypair[1]["x"]}"}}'
+    assert about["endorsement_key_thumbprint"] == _b64url(hashlib.sha256(members.encode()).digest())
+    assert about["endorsement_key_thumbprint"] != header["kid"], "two parties, two keys"
     assert _shape_faults(claims) == []
+
+
+def test_a_padded_key_has_the_same_thumbprint(tmp_path, keypair, jwk_path, verifier):
+    """One key must not get two names because its JWK was written with padding."""
+    _, plain, _, _ = _sign_result(tmp_path, keypair, jwk_path, verifier, _current_doc())
+    jwk_path.write_text(json.dumps({**keypair[1], "x": keypair[1]["x"] + "="}), encoding="utf-8")
+    _, padded, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, _current_doc())
+    assert code == 0
+    assert padded[APPRAISAL_CLAIM]["endorsement_key_thumbprint"] == plain[APPRAISAL_CLAIM]["endorsement_key_thumbprint"]
 
 
 def test_the_result_expires_with_the_endorsement(tmp_path, keypair, jwk_path, verifier):
@@ -191,7 +205,7 @@ def test_without_the_option_the_appraisal_is_unsigned(tmp_path, keypair, jwk_pat
 # How certain it is, and what it does not claim
 # ---------------------------------------------------------------------------
 
-def test_a_pass_carries_the_weakest_basis_and_is_never_affirming(tmp_path, keypair, jwk_path, verifier):
+def test_a_pass_carries_the_weakest_basis_and_calls_nothing_trustworthy(tmp_path, keypair, jwk_path, verifier):
     """A replay lifts one dimension. The signed basis stays the weakest one
     (TMIF 3.3), no node is called attested (5.1 item 3), and the status is
     the tier AR4SI gives an appraisal that could not be completed."""
@@ -252,7 +266,23 @@ def test_the_limits_and_the_notes_are_signed_too(tmp_path, keypair, jwk_path, ve
 
 
 def _unchecked(claims: dict) -> set[str]:
-    return {line.removeprefix("not checked: ") for line in claims["ear_status_details"] if line.startswith("not checked: ")}
+    """EAR 3.6 forbids a program to act on the details, so the same list is
+    also in a claim that a program may read. The two must agree."""
+    lines = [line.removeprefix("not checked: ") for line in claims["ear_status_details"] if line.startswith("not checked: ")]
+    assert lines == claims[APPRAISAL_CLAIM]["not_checked"]
+    return set(lines)
+
+
+@pytest.mark.parametrize("declared,signed", [(True, True), (False, None), (None, None)])
+def test_only_a_declared_redaction_is_passed_on(tmp_path, keypair, jwk_path, verifier, declared, signed):
+    """Section 3.1.1 makes a Verifier propagate true, which is a caveat. A
+    declared false is an assurance that the tool never checked."""
+    doc = _current_doc()
+    if declared is not None:
+        doc["components"][0]["transparency_vector"]["record_bundle_redacted"] = declared
+    _, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
+    assert code == 0
+    assert claims["submods"]["/components/0"]["ear_tmif_appraisal"].get("record_bundle_redacted") is signed
 
 
 def test_a_check_that_did_not_run_is_named_and_one_that_ran_is_not(tmp_path, keypair, jwk_path, verifier):
@@ -305,15 +335,17 @@ def test_every_component_and_submodule_is_named_by_a_pointer_into_the_endorsemen
 
 def _assert_refusal(result: dict, claims: dict) -> None:
     assert _shape_faults(claims) == []
-    assert claims["ear_status"] == "contraindicated"
+    # Not "contraindicated": that calls an Attester untrustworthy (AR4SI 2.3.2),
+    # and an honest endorsement can simply have expired.
+    assert claims["ear_status"] == "incomplete"
     reasons = result["reasons"]
     assert claims["ear_status_details"][:len(reasons)] == reasons
     # Without the limits, a reader could take every check that gives no reason as made and passed.
     assert set(result["not_checked"]) <= _unchecked(claims)
-    assert "exp" not in claims, "a refusal authorises nothing, so nothing in it expires"
+    assert "exp" not in claims, "a refusal says what was true at iat, and nothing in it can lapse"
     assert list(claims["submods"]) == [""], "the JSON Pointer of the whole document"
     entry = claims["submods"][""]
-    assert entry["ear_status"] == "contraindicated"
+    assert entry["ear_status"] == "incomplete"
     tmif = entry["ear_tmif_appraisal"]
     assert tmif["verification_basis"] == "not_appraised"
     assert set(tmif["effective_guardrail_vector"].values()) == {0}
@@ -332,6 +364,30 @@ def test_an_expired_endorsement_gets_a_signed_refusal(tmp_path, keypair, jwk_pat
     assert claims["submods"][""]["ear_tmif_appraisal"]["unattested_or_opaque_components"] == [
         "urn:test:component:a", "urn:test:component:b",
     ]
+
+
+def test_a_failed_rollback_and_a_failed_replay_get_a_signed_refusal(tmp_path, keypair, jwk_path, verifier):
+    from grasp.merkle import leaf_hash
+
+    _, previous = _write_endorsement(tmp_path, "previous", _current_doc(sequence_number=5), keypair[0], KID)
+    result, claims, _, code = _sign_result(
+        tmp_path, keypair, jwk_path, verifier, _current_doc(sequence_number=4), "--previous", str(previous),
+    )
+    assert code == 1
+    assert "rollback" not in _unchecked(claims), "it ran, and it failed"
+    _assert_refusal(result, claims)
+
+    doc = _current_doc()
+    doc["components"][0]["reference_measurements"] = [
+        _digest_entry(leaf_hash(b"another row"), COSE, measurement_source="runtime_record_root"),
+    ]
+    chain = _write_chain(tmp_path, "chain.jsonl", [json.dumps({"i": 0})])
+    result, claims, _, code = _sign_result(
+        tmp_path, keypair, jwk_path, verifier, doc, "--chain", str(chain), "--prefixes", "1",
+    )
+    assert code == 1
+    assert "runtime_record_roots" not in _unchecked(claims), "it ran, and it failed"
+    _assert_refusal(result, claims)
 
 
 def _break_signature(jws_path: Path) -> None:
@@ -381,8 +437,6 @@ def test_an_odd_component_list_still_gives_a_well_formed_result(tmp_path, keypai
     assert claims["submods"][""]["ear_tmif_appraisal"]["verification_basis"] == "not_appraised"
     if code == 1:
         _assert_refusal(result, claims)
-    else:
-        assert claims["ear_status"] == "incomplete"
 
 
 def test_text_that_is_not_valid_unicode_can_still_be_signed(tmp_path, keypair, jwk_path, verifier):
