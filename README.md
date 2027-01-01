@@ -516,7 +516,8 @@ transparency levels, GRASP under-claims by policy — see
 and a copy-paste verification snippet. For the full Verifier-side appraisal —
 signature, freshness, anti-rollback, the tiers of §3.2, and chain replay — run the
 stand-alone `tools/grasp-tmif-evaluate` (Apache-2.0); see *Check it yourself*
-in [`docs/tmif.md`](docs/tmif.md).
+in [`docs/tmif.md`](docs/tmif.md). With your own key it also signs the result;
+see [*Sign the result*](docs/tmif.md#sign-the-result).
 
 Two signed AMEP verdicts that Staford Titus posted on issue 48 are kept as
 labelled worked examples, not as roots, in

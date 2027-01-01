@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`tools/grasp-tmif-evaluate` fails an identifier or a version that is not
+  valid Unicode text.** JSON can carry a lone surrogate, and the `tstr` of §4.3
+  cannot. Such a document passed before.
+
 - **The README and the threat model no longer say that a GRASP record proves
   its root lies outside the AI's control.** `grasp.idr_forest` admits a root
   id by its prefix (`ci:`, `human:`, `council:`, `hypo:`), which is a check of
@@ -88,6 +92,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   0.2.0 first carried this fix, under the field name `dimension_basis`.
 
 ### Added
+
+- **`tools/grasp-tmif-evaluate` 0.4.0 signs its result with `--sign-with`.**
+  The signed result is an EAT Attestation Result (`draft-ietf-rats-ear-07`)
+  with the TMIF extension of §4.4, made with the key of whoever runs the tool.
+  It names the endorsement by digest and its key by thumbprint, carries the
+  weakest `verification_basis` per component, and lists every check that was
+  not made. Its status is always `incomplete`, because the tool appraises no
+  running system. A pass expires with the endorsement, and a failed appraisal
+  reads `not_appraised`. The key that signed the endorsement is refused, and
+  nothing is signed about an endorsement whose signature does not verify.
+  [How to sign a result and
+  check one](docs/tmif.md#sign-the-result).
 
 - **`tools/grasp-amep-verdict-check` (Apache-2.0) and
   `docs/amep-verdict-examples.md`: two signed AMEP verdicts as worked

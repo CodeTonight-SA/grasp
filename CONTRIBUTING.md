@@ -17,10 +17,17 @@ python3 -m venv .venv
 .venv/bin/python -m pytest tests -q
 ```
 
-Requires Python ≥ 3.10 on a POSIX system (file locking uses `fcntl`). CI runs
-this same command on Python 3.10, 3.11, and 3.12 — see
-`.github/workflows/ci.yml`. A change is not ready until the suite is green in
-isolation on all three.
+The tests of signing and of the TMIF and AMEP tools need `cryptography` and
+skip without it. To run them too, install the extra first:
+
+```bash
+.venv/bin/pip install -e ".[pqc]"
+```
+
+Requires Python ≥ 3.10 on a POSIX system (file locking uses `fcntl`). The CI
+workflow runs the suite both ways, without and with that extra, on Python
+3.10, 3.11, and 3.12 — see `.github/workflows/ci.yml`. A change is not ready
+until the suite is green in isolation on all three, both ways.
 
 Do **not** rely on your shell environment to make tests pass. `conftest.py`
 sets `GRASP_HOME` and `GRASP_SIGNING_KEY` itself; if a test only passes because
