@@ -277,6 +277,42 @@ def _unchecked(claims: dict) -> set[str]:
     return set(lines)
 
 
+def test_a_replay_tier_that_nothing_replayed_rests_on_the_claimants_word(tmp_path, keypair, jwk_path, verifier):
+    """Without --chain the tier follows from declared values alone, and the
+    signed basis has to say so for every dimension."""
+    doc = _current_doc()
+    component = doc["components"][0]
+    component["transparency_vector"] = {
+        "log_assurance": 2, "artifact_visibility": 3, "disclosure_timing": 3,
+        "refval_reproducibility": 3, "verification_rigor": 1,
+    }
+    component["reference_measurements"] = [_digest_entry(bytes(32), COSE, measurement_source="runtime_record_root")]
+    _, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
+    assert code == 0
+    tmif = claims["submods"]["/components/0"]["ear_tmif_appraisal"]
+    assert tmif["record_replay_tier"] == 2
+    assert tmif["verification_basis"] == "self_asserted"
+    assert set(tmif["verification_basis_by_dimension"].values()) == {"self_asserted"}
+    assert "runtime_record_roots" in _unchecked(claims)
+
+
+def test_a_redaction_that_only_a_submodule_declares_is_not_lost(tmp_path, keypair, jwk_path, verifier):
+    doc = _current_doc()
+    inner = json.loads(json.dumps(doc["components"][0]))
+    inner["component_identifier"] = "urn:test:component:inner"
+    inner["transparency_vector"]["record_bundle_redacted"] = True
+    doc["components"][0]["submodules"] = [inner]
+    _, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
+    assert code == 0
+    flags = {label: entry["ear_tmif_appraisal"].get("record_bundle_redacted") for label, entry in claims["submods"].items()}
+    assert flags == {"/components/0": None, "/components/0/submodules/0": True}
+    past = datetime.now(timezone.utc) - timedelta(days=1)
+    doc.update(issued_at=_rfc3339(past - timedelta(days=1)), valid_until=_rfc3339(past))
+    _, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
+    assert code == 1
+    assert claims["submods"][""]["ear_tmif_appraisal"]["record_bundle_redacted"] is True
+
+
 @pytest.mark.parametrize("declared,signed", [(True, True), (False, None), (None, None)])
 def test_only_a_declared_redaction_is_passed_on(tmp_path, keypair, jwk_path, verifier, declared, signed):
     """Section 3.1.1 makes a Verifier propagate true, which is a caveat. A
@@ -453,6 +489,22 @@ def test_an_odd_component_list_still_gives_a_well_formed_result(tmp_path, keypai
         _assert_refusal(result, claims)
 
 
+def test_a_node_without_a_usable_name_is_listed_by_its_place(tmp_path, keypair, jwk_path, verifier):
+    """Section 5.1 item 3: every unverified node MUST be listed. One that has
+    no name, or a name that is not text, would otherwise vanish from the list
+    while all_tcb_nodes_attested says that some node is not attested."""
+    good = _current_doc()["components"][0]
+    nameless = {key: value for key, value in good.items() if key != "component_identifier"}
+    numbered = {**good, "component_identifier": 7}
+    doc = _current_doc(components=[{**good, "submodules": [nameless]}, None, numbered])
+    result, claims, _, code = _sign_result(tmp_path, keypair, jwk_path, verifier, doc)
+    assert code == 1
+    _assert_refusal(result, claims)
+    assert claims["submods"][""]["ear_tmif_appraisal"]["unattested_or_opaque_components"] == [
+        "urn:test:component:a", "#/components/0/submodules/0", "#/components/1", "#/components/2",
+    ]
+
+
 def test_text_that_is_not_unicode_fails_and_the_refusal_is_still_plain_json(tmp_path, keypair, jwk_path, verifier):
     """Figure 3 types an identifier as tstr, and a tstr is valid UTF-8. JSON can
     smuggle in a lone surrogate, and a strict parser then rejects the whole
@@ -484,10 +536,21 @@ def test_the_thumbprint_names_the_selected_key_of_a_set(tmp_path, keypair, jwk_p
 # The check that docs/tmif.md gives to a reader
 # ---------------------------------------------------------------------------
 
-def _run_page_check(folder: Path) -> subprocess.CompletedProcess:
+def _thumbprint(jwk: dict) -> str:
+    """RFC 7638, written here and not taken from the tool."""
+    members = f'{{"crv":"Ed25519","kty":"OKP","x":"{jwk["x"]}"}}'
+    return _b64url(hashlib.sha256(members.encode()).digest())
+
+
+def _run_page_check(folder: Path, claimant: dict) -> subprocess.CompletedProcess:
+    """The page pins the thumbprint of the published Claimant. Here the
+    endorsement is the test's own, so its key takes that place."""
     page = (ROOT / "docs" / "tmif.md").read_text(encoding="utf-8")
     section = page.split("## Sign the result\n")[1].split("\n## ")[0]
     (code,) = re.findall(r"```python\n(.*?)```", section, re.S)
+    published = _thumbprint(json.loads(REAL_JWK.read_text(encoding="utf-8")))
+    assert code.count(published) == 1, "the page must name the Claimant's published key"
+    code = code.replace(published, _thumbprint(claimant))
     return subprocess.run([sys.executable, "-c", code], cwd=folder, capture_output=True, text=True, timeout=60)
 
 
@@ -504,7 +567,7 @@ def test_the_page_s_own_check_accepts_a_good_result_and_refuses_each_bad_one(tmp
         endorsement.write_bytes(jws)
 
     lay_out(claims, verifier[0])
-    good = _run_page_check(folder)
+    good = _run_page_check(folder, keypair[1])
     assert good.returncode == 0, good.stderr
     assert "/components/0 self_asserted" in good.stdout
 
@@ -514,14 +577,23 @@ def test_the_page_s_own_check_accepts_a_good_result_and_refuses_each_bad_one(tmp
         "speaking twice": (claims, keypair[0]),
         "another document": (claims, verifier[0], b"another document"),
     }
+    # The Claimant signs a result about itself and names a stranger's key in it.
+    about = {**claims[APPRAISAL_CLAIM], "endorsement_key_thumbprint": _thumbprint(result["signed_result"]["verifier_key"])}
+    lay_out({**claims, APPRAISAL_CLAIM: about}, keypair[0])
+    lie = _run_page_check(folder, keypair[1])
+    assert lie.returncode != 0 and "speaking twice" in lie.stderr, lie.stderr
+    # An honest Verifier that checked the claim with some other key says so, and the reader must notice.
+    lay_out({**claims, APPRAISAL_CLAIM: about}, verifier[0])
+    other = _run_page_check(folder, keypair[1])
+    assert other.returncode != 0 and "another party's claim" in other.stderr, other.stderr
     for why, case in bad.items():
         lay_out(*case)
-        refused = _run_page_check(folder)
+        refused = _run_page_check(folder, keypair[1])
         assert refused.returncode != 0 and why in refused.stderr, (why, refused.stderr)
 
     lay_out(claims, verifier[0])
     (folder / "verifier.jwk.json").write_text(json.dumps(keypair[1]), encoding="utf-8")
-    assert "InvalidSignature" in _run_page_check(folder).stderr
+    assert "InvalidSignature" in _run_page_check(folder, keypair[1]).stderr
 
 
 # ---------------------------------------------------------------------------

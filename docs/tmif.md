@@ -234,8 +234,8 @@ with the TMIF extension of §4.4. It says:
 | `ear_status` | Always `incomplete`. This tool appraises no running system, so it can call none trustworthy or untrustworthy |
 | `ear_status_details` | The same for people: the reasons for a failure, what was not checked, the two readings of the draft that the result depends on, and every note |
 | `effective_guardrail_vector` | The vector that the Claimant declared. `verification_basis_by_dimension` says which of its values were re-derived |
-| `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay. After a failed appraisal it is `not_appraised` |
-| `unattested_or_opaque_components` | The component and every submodule below it, because this tool attests none (§5.1 item 3) |
+| `verification_basis` | The weakest basis of each component (§3.3). For this Claimant it is `self_asserted`, with or without the replay. After a failed appraisal it is `not_appraised`, and that is how a program tells a failure from a pass |
+| `unattested_or_opaque_components` | The component and every submodule below it, because this tool attests none (§5.1 item 3). One without a usable name is listed by its place, such as `#/components/2` |
 | `record_bundle_redacted` | Only present when the Claimant declares a redaction (§3.1.1). Its absence proves nothing, because the tool does not look for redactions |
 | `all_tcb_nodes_attested`, `foundational_tcb_transparent` | Always `false`. §4.4 makes both mandatory, and this tool attests no node |
 | `exp` | The endorsement's own `valid_until`. A failed appraisal has no `exp`: it says what was true at `iat`, and nothing more |
@@ -255,21 +255,29 @@ the result:
 
 ```python
 import base64, hashlib, json, time
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 unb64 = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 head, body, signature = open("result.jwt").read().strip().split(".")
 jwk = json.load(open("verifier.jwk.json"))  # fetched from the Verifier's own site
-Ed25519PublicKey.from_public_bytes(unb64(jwk["x"])).verify(unb64(signature), f"{head}.{body}".encode())
+verifier = Ed25519PublicKey.from_public_bytes(unb64(jwk["x"]))
+verifier.verify(unb64(signature), f"{head}.{body}".encode())
 
 claims = json.loads(unb64(body))
 about = claims["https://codetonight.co.za/grasp/tmif-appraisal"]
 endorsement = open("docs/tmif/grasp-tmif-claimant.jws", "rb").read()
-signer = hashlib.sha256(f'{{"crv":"Ed25519","kty":"OKP","x":"{jwk["x"]}"}}'.encode()).digest()
 assert time.time() < claims.get("exp", float("inf")), "expired"
 assert claims["ear_status"] == "incomplete", "says more than this tool can know"
 assert unb64(about["endorsement"]["val"]) == hashlib.sha256(endorsement).digest(), "about another document"
-assert unb64(about["endorsement_key_thumbprint"]) != signer, "one party speaking twice"
+try:  # the Verifier's key must not be the key that signed the claims
+    h, p, s = endorsement.decode().strip().split(".")
+    verifier.verify(unb64(s), f"{h}.{p}".encode())
+    raise SystemExit("one party speaking twice")
+except InvalidSignature:
+    pass
+claimant = "JCFPsokLQlGwrvkymyA4X8ZGzRTngLqqBV9y-opAD0w"  # the thumbprint published above
+assert about["endorsement_key_thumbprint"] == claimant, "another party's claim"
 
 print("not checked:", ", ".join(about["not_checked"]))
 for pointer, entry in claims["submods"].items():
